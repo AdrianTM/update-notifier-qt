@@ -1,6 +1,9 @@
 #!/bin/bash
 set -e  # Exit on any error
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
 # Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -12,7 +15,6 @@ NC='\033[0m' # No Color
 AUR_DIR="aur"
 MAIN_BRANCH="main"
 ANNOTATION=""
-FORCE_UPDATE=0
 
 # Helper functions
 print_header() {
@@ -52,35 +54,62 @@ validate_version() {
         exit 1
     fi
 
-    echo "$version"
 }
 
-# Check if tag already exists
-check_tag_exists() {
+# Report whether a tag exists remotely, only locally, or not at all.
+get_tag_state() {
     local version=$1
+    local local_exists=false
+    git show-ref --verify --quiet "refs/tags/$version" && local_exists=true
 
-    # Check local tags
-    if git tag -l | grep -q "^${version}$"; then
-        print_error "Tag '$version' already exists locally"
+    local remote_tag
+    if ! remote_tag=$(git ls-remote --tags origin "refs/tags/$version"); then
+        print_error "Unable to query tags from origin" >&2
         return 1
     fi
-
-    # Check remote tags
-    if git ls-remote --tags origin 2>/dev/null | grep -q "refs/tags/${version}$"; then
-        print_error "Tag '$version' already exists on remote"
-        return 1
+    if [[ -n $remote_tag ]]; then
+        printf '%s\n' "remote"
+    elif [[ $local_exists = true ]]; then
+        printf '%s\n' "local"
+    else
+        printf '%s\n' "missing"
     fi
-
-    return 0
 }
 
-# Get latest tag version for comparison
+# Get latest numeric release tag for comparison
 get_latest_tag() {
-    local latest_tag=$(git tag -l | sort -V | tail -n1)
-    if [ -z "$latest_tag" ]; then
-        echo "0.0.0"  # No tags exist yet
-    else
-        echo "${latest_tag#v}"  # Remove 'v' prefix for comparison
+    local remote_tags
+    if ! remote_tags=$(git ls-remote --tags origin); then
+        print_error "Unable to query tags from origin" >&2
+        return 1
+    fi
+
+    {
+        git tag -l
+        printf '%s\n' "$remote_tags" |
+            awk '{sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2}'
+    } | sort -u | while read -r tag; do
+        local clean_tag=${tag#v}
+        if [[ $clean_tag =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            printf '%s\n' "$tag"
+        fi
+    done | sort -V | tail -n1
+}
+
+get_tag_annotation() {
+    local version=$1
+    git for-each-ref --format='%(contents)' "refs/tags/${version}" 2>/dev/null || true
+}
+
+require_clean_worktree() {
+    local repo=$1
+    local label=$2
+    local status
+    status=$(git -C "$repo" status --porcelain --untracked-files=normal)
+    if [[ -n $status ]]; then
+        print_error "$label has uncommitted changes:"
+        printf '%s\n' "$status"
+        return 1
     fi
 }
 
@@ -94,7 +123,7 @@ compare_versions() {
     old_version=${old_version#v}
 
     # Use sort -V for semantic version comparison
-    if [ "$new_version" = "$(echo -e "$new_version\n$old_version" | sort -V | tail -n1)" ] && [ "$new_version" != "$old_version" ]; then
+    if [[ $new_version == "$(echo -e "$new_version\n$old_version" | sort -V | tail -n1)" && $new_version != "$old_version" ]]; then
         return 0  # new > old
     else
         return 1  # new <= old
@@ -122,13 +151,13 @@ prompt_annotation() {
 - Other changes
 EOF
 
-    if [ -n "${EDITOR:-}" ]; then
+    if [[ -n ${EDITOR:-} ]]; then
         "${EDITOR}" "$tmpfile"
     else
         echo "No EDITOR set. Enter a single-line annotation and press Enter:"
         echo "(Multi-line notes require setting EDITOR.)"
         read -r annotation
-        if [ -n "$annotation" ]; then
+        if [[ -n $annotation ]]; then
             printf "%s\n" "$annotation" > "$tmpfile"
         fi
     fi
@@ -136,7 +165,7 @@ EOF
     annotation=$(sed '/^[[:space:]]*$/d' "$tmpfile")
     rm -f "$tmpfile"
 
-    if [ -z "$annotation" ]; then
+    if [[ -z $annotation ]]; then
         print_error "Annotation cannot be empty"
         exit 1
     fi
@@ -160,124 +189,103 @@ create_tag() {
 }
 
 # Update AUR package
-update_aur_package() {
+update_aur_package() (
     local version=$1
     local annotation=$2
+    local pkg_version=${version#v}
+    local tarball_path=""
+    local srcinfo_tmp=""
+    trap 'rm -f -- "$tarball_path" "$srcinfo_tmp"' EXIT
 
     print_step "Updating AUR package..."
-
-    # Check if aur directory exists
-    if [ ! -d "$AUR_DIR" ]; then
-        print_error "AUR directory '$AUR_DIR' not found"
-        exit 1
-    fi
 
     # Change to aur directory
     cd "$AUR_DIR"
 
-    # Update PKGBUILD pkgver to match tag and remove pkgver() if present
-    if [ -f PKGBUILD ]; then
-        print_step "Updating PKGBUILD pkgver to $version..."
-        if rg -q "^pkgver=" PKGBUILD; then
-            sed -i "s/^pkgver=.*/pkgver=${version}/" PKGBUILD
-        else
-            awk -v ver="$version" '
-                /^pkgname=/ { print; print "pkgver=" ver; next }
-                { print }
-            ' PKGBUILD > PKGBUILD.tmp && mv PKGBUILD.tmp PKGBUILD
-        fi
-
-        if rg -q "^pkgver\\(\\)" PKGBUILD; then
-            awk '
-                BEGIN { in_pkgver = 0 }
-                /^pkgver\\(\\)/ { in_pkgver = 1; next }
-                in_pkgver && /^}/ { in_pkgver = 0; next }
-                !in_pkgver { print }
-            ' PKGBUILD > PKGBUILD.tmp && mv PKGBUILD.tmp PKGBUILD
-        fi
-    else
-        print_error "PKGBUILD not found in $AUR_DIR"
-        exit 1
-    fi
-
-    # Convert to tarball source and calculate checksum
-    print_step "Converting to tarball source and calculating checksum..."
+    # Download the release tarball before modifying the AUR checkout.
+    print_step "Downloading release tarball and calculating checksum..."
     local tarball_url="https://github.com/AdrianTM/update-notifier-qt/archive/refs/tags/${version}.tar.gz"
-
-    # Update source in PKGBUILD
-    sed -i "s|source=.*|source=(\"${tarball_url}\")|" PKGBUILD
-
-    # Remove git from makedepends if present
-    sed -i '/makedepends=.*git/d' PKGBUILD
+    tarball_path=$(mktemp --tmpdir "update-notifier-${pkg_version}.XXXXXX.tar.gz")
 
     # Download tarball and calculate checksum (with retry)
     local checksum=""
     local retries=5
-    for i in $(seq 1 $retries); do
+    local i
+    for ((i = 1; i <= retries; ++i)); do
         print_step "Attempting to download tarball (attempt $i/$retries)..."
-        if curl -L --fail --silent --show-error "$tarball_url" -o "/tmp/${version}.tar.gz" 2>/dev/null; then
-            checksum=$(sha256sum "/tmp/${version}.tar.gz" | cut -d' ' -f1)
-            if [ -n "$checksum" ]; then
+        if curl -L --fail --silent --show-error "$tarball_url" -o "$tarball_path"; then
+            checksum=$(sha256sum "$tarball_path" | cut -d' ' -f1)
+            if [[ -n $checksum ]]; then
                 print_success "Checksum calculated: ${checksum:0:16}..."
                 break
             fi
         fi
 
-        if [ $i -lt $retries ]; then
+        if [[ $i -lt $retries ]]; then
             print_warning "Failed to download tarball, waiting 5 seconds before retry..."
             sleep 5
         fi
     done
 
-    if [ -z "$checksum" ]; then
+    if [[ -z $checksum ]]; then
         print_error "Failed to download tarball after $retries attempts"
         exit 1
     fi
+
+    # Update PKGBUILD pkgver to match the tag and remove pkgver() if present.
+    print_step "Updating PKGBUILD pkgver to $pkg_version..."
+    if rg -q "^pkgver=" PKGBUILD; then
+        sed -i "s/^pkgver=.*/pkgver=${pkg_version}/" PKGBUILD
+    else
+        awk -v ver="$pkg_version" '
+            /^pkgname=/ { print; print "pkgver=" ver; next }
+            { print }
+        ' PKGBUILD > PKGBUILD.tmp && mv PKGBUILD.tmp PKGBUILD
+    fi
+
+    if rg -q "^pkgver\\(\\)" PKGBUILD; then
+        awk '
+            BEGIN { in_pkgver = 0 }
+            /^pkgver\\(\\)/ { in_pkgver = 1; next }
+            in_pkgver && /^}/ { in_pkgver = 0; next }
+            !in_pkgver { print }
+        ' PKGBUILD > PKGBUILD.tmp && mv PKGBUILD.tmp PKGBUILD
+    fi
+
+    # Convert the package source from Git to the release tarball.
+    sed -i "s|source=.*|source=(\"${tarball_url}\")|" PKGBUILD
+    sed -i '/makedepends=.*git/d' PKGBUILD
 
     # Update checksum in PKGBUILD
     sed -i "s/sha256sums=.*/sha256sums=('${checksum}')/" PKGBUILD
 
     # Regenerate .SRCINFO from PKGBUILD
     print_step "Regenerating .SRCINFO..."
-    makepkg --printsrcinfo > .SRCINFO
+    srcinfo_tmp=$(mktemp .SRCINFO.XXXXXX)
+    makepkg --printsrcinfo > "$srcinfo_tmp"
+    mv "$srcinfo_tmp" .SRCINFO
+    srcinfo_tmp=""
 
     # Check if there are any changes to commit
     print_step "Checking for AUR package changes..."
 
-    if git diff --quiet && git diff --staged --quiet; then
+    if git diff --quiet -- PKGBUILD .SRCINFO; then
         print_warning "No changes in AUR package - skipping commit"
     else
         print_step "Committing AUR package changes..."
-
-        # Add all changes
-        git add .
-
-        # Commit changes
+        git add -- PKGBUILD .SRCINFO
         git commit -m "$annotation"
 
         print_success "AUR package updated and committed"
         echo
         git show --stat HEAD
     fi
-
-    # Update version in source code
-    print_step "Updating version in source code..."
-    cd ..
-    if [ -f "src/common.h" ]; then
-        sed -i "s/APP_VERSION = QStringLiteral(\"[^\"]*\")/APP_VERSION = QStringLiteral(\"${version}-1\")/" src/common.h
-        print_success "Updated version in src/common.h to ${version}-1"
-    else
-        print_error "src/common.h not found"
-    fi
-
-    # Clean up downloaded tarball
-    rm -f "/tmp/${version}.tar.gz"
-}
+)
 
 # Show manual push instructions
 show_push_instructions() {
     local version=$1
-
+    local tag_status=${2:-created}
     echo
     echo -e "${BLUE}========================================${NC}"
     echo -e "${BLUE}  MANUAL PUSH REQUIRED${NC}"
@@ -288,118 +296,146 @@ show_push_instructions() {
     echo "# Push AUR package update:"
     echo -e "${YELLOW}cd aur && git push${NC}"
     echo
-    print_step "The tag has been created and pushed automatically."
+    if [[ $tag_status = "created" ]]; then
+        print_step "The tag has been created and pushed automatically."
+    elif [[ $tag_status = "pushed" ]]; then
+        print_step "The existing local tag '$version' has been pushed."
+    else
+        print_step "The existing tag '$version' was reused; no tag was created."
+    fi
     print_step "After pushing the AUR changes, the package will be ready for AUR submission."
 }
 
 # Main script
 main() {
     local version=""
-    local mode="release"
+    local tag_status="created"
 
-    # Parse arguments
-    if [ $# -eq 0 ]; then
-        print_error "Usage: $0 <version> [--update|--force]"
-        echo "Example: $0 1.0.0 or $0 v1.0.0"
-        echo "         $0 26.01 --update"
-        exit 1
-    fi
-
-    version=$1
-    if [ $# -gt 1 ]; then
-        case "$2" in
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
             --update|--force)
-                mode="update"
-                FORCE_UPDATE=1
+                print_warning "$1 is no longer needed; existing tags are handled automatically"
                 ;;
-            *)
-                print_error "Unknown option: $2"
+            --*)
+                print_error "Unknown option: $1"
                 exit 1
                 ;;
+            *)
+                if [[ -n $version ]]; then
+                    print_error "Only one version may be specified"
+                    exit 1
+                fi
+                version=$1
+                ;;
         esac
-    fi
+        shift
+    done
 
     print_header
-
-    # Validate and normalize version
-    print_step "Validating version format..."
-    version=$(validate_version "$version")
-    print_success "Version format valid: $version"
-
-    if [ "$mode" = "update" ]; then
-        print_step "Update-only mode enabled: skipping tag checks and creation"
-        update_aur_package "$version" "Update AUR package to $version"
-        show_push_instructions "$version"
-        print_success "AUR update complete (no tag created)"
-        return 0
-    fi
-
-    # Check if we're in a git repository
     if ! git rev-parse --git-dir > /dev/null 2>&1; then
         print_error "Not in a git repository"
         exit 1
     fi
+    if [[ ! -d $AUR_DIR ]] || ! git -C "$AUR_DIR" rev-parse --git-dir > /dev/null 2>&1; then
+        print_error "AUR Git checkout '$AUR_DIR' not found"
+        exit 1
+    fi
+    require_clean_worktree "$AUR_DIR" "AUR repository"
 
-    # Check if on main branch
-    local current_branch=$(git branch --show-current)
-    if [ "$current_branch" != "$MAIN_BRANCH" ]; then
+    if [[ -z $version ]]; then
+        version=$(get_latest_tag)
+        if [[ -z $version ]]; then
+            print_error "No version tag found; specify a version explicitly"
+            exit 1
+        fi
+        print_step "No version specified; using latest tag '$version'"
+    fi
+    print_step "Validating version format..."
+    validate_version "$version"
+    print_success "Version format valid: $version"
+
+    local current_branch
+    current_branch=$(git branch --show-current)
+    if [[ $current_branch != "$MAIN_BRANCH" ]]; then
         print_warning "Not on $MAIN_BRANCH branch (currently on: $current_branch)"
         echo "Continue anyway? (y/N)"
         read -r response
-        if [[ ! "$response" =~ ^[Yy]$ ]]; then
+        if [[ ! $response =~ ^[Yy]$ ]]; then
             print_step "Aborted by user"
             exit 0
         fi
     fi
 
-    # Check if tag exists
     print_step "Checking if tag '$version' already exists..."
-    if ! check_tag_exists "$version"; then
-        exit 1
-    fi
-    print_success "Tag '$version' is available"
-
-    # Compare with latest tag
-    print_step "Checking version progression..."
-    local latest_tag=$(get_latest_tag)
-    local clean_version=${version#v}
-
-    if ! compare_versions "$clean_version" "$latest_tag"; then
-        print_error "Version $clean_version is not higher than latest tag $latest_tag"
-        exit 1
-    fi
-    print_success "Version $version > $latest_tag ✓"
-
-    # Prompt for annotation
-    prompt_annotation "$version"
+    local tag_state
+    tag_state=$(get_tag_state "$version")
+    case "$tag_state" in
+        remote)
+            print_warning "Tag '$version' already exists on origin; no new tag will be created"
+            tag_status="existing"
+            ANNOTATION=$(get_tag_annotation "$version")
+            if [[ -z $ANNOTATION ]]; then
+                ANNOTATION="Update AUR package to $version"
+            fi
+            ;;
+        local)
+            print_warning "Tag '$version' exists locally but not on origin"
+            ANNOTATION=$(get_tag_annotation "$version")
+            if [[ -z $ANNOTATION ]]; then
+                ANNOTATION="Update AUR package to $version"
+            fi
+            echo "Push the existing local tag to origin? (y/N)"
+            read -r response
+            if [[ ! $response =~ ^[Yy]$ ]]; then
+                print_step "Aborted by user"
+                exit 0
+            fi
+            git push origin "$version"
+            print_success "Tag pushed to GitHub"
+            tag_status="pushed"
+            ;;
+        missing)
+            require_clean_worktree "." "Main repository"
+            print_success "Tag '$version' is available"
+            print_step "Checking version progression..."
+            local latest_tag
+            latest_tag=$(get_latest_tag)
+            local clean_version=${version#v}
+            if [[ -n $latest_tag ]] && ! compare_versions "$clean_version" "$latest_tag"; then
+                print_error "Version $clean_version is not higher than latest tag ${latest_tag#v}"
+                exit 1
+            fi
+            if [[ -n $latest_tag ]]; then
+                print_success "Version $version > ${latest_tag#v}"
+            fi
+            prompt_annotation "$version"
+            ;;
+        *)
+            print_error "Unexpected tag state for '$version'"
+            exit 1
+            ;;
+    esac
     local annotation="$ANNOTATION"
 
-    # Confirm before proceeding
-    echo
-    print_warning "About to create tag '$version' with annotation:"
-    echo "$annotation"
-    echo
-    echo "Continue? (y/N)"
-    read -r response
-    if [[ ! "$response" =~ ^[Yy]$ ]]; then
-        print_step "Aborted by user"
-        exit 0
+    if [[ $tag_status = "created" ]]; then
+        echo
+        print_warning "About to create tag '$version' with annotation:"
+        echo "$annotation"
+        echo
+        echo "Continue? (y/N)"
+        read -r response
+        if [[ ! $response =~ ^[Yy]$ ]]; then
+            print_step "Aborted by user"
+            exit 0
+        fi
+        create_tag "$version" "$annotation"
+        print_step "Pushing tag to GitHub..."
+        git push origin "$version"
+        print_success "Tag pushed to GitHub"
     fi
 
-    # Create the tag
-    create_tag "$version" "$annotation"
-
-    # Push the tag immediately (needed for checksum calculation)
-    print_step "Pushing tag to GitHub..."
-    git push origin "$version"
-    print_success "Tag pushed to GitHub"
-
-    # Update AUR package (now with real checksum)
     update_aur_package "$version" "$annotation"
-
-    # Show manual push instructions (only AUR now)
-    show_push_instructions "$version"
-
+    show_push_instructions "$version" "$tag_status"
     echo
     print_success "Release preparation complete!"
     print_step "Don't forget to push the changes manually"
