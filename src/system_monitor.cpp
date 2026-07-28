@@ -220,89 +220,83 @@ bool SystemMonitor::isPacmanLocked() const {
 
 bool SystemMonitor::syncPacmanDb() {
     qWarning() << "Starting pacman DB sync: pacman -Sy";
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        QProcess process;
-        process.start(QStringLiteral("pacman"), QStringList() << QStringLiteral("-Sy"));
+    QProcess process;
+    process.start(QStringLiteral("pacman"), QStringList() << QStringLiteral("-Sy"));
 
-        if (!process.waitForStarted(5000)) {
-            qWarning() << "Failed to start pacman -Sy:" << process.errorString();
-            return false;
-        }
-
-        if (!process.waitForFinished(60000)) { // 60 second timeout
-            if (process.error() == QProcess::Timedout) {
-                qWarning() << "pacman -Sy timed out after 60 seconds";
-            } else {
-                qWarning() << "pacman -Sy process error:" << process.errorString();
-            }
-            process.kill();
-            return false;
-        }
-
-        if (process.exitCode() != 0) {
-            QString errorOutput = QString::fromUtf8(process.readAllStandardError());
-            if (errorOutput.contains(QStringLiteral("could not lock database")) ||
-                errorOutput.contains(QStringLiteral("unable to lock database"))) {
-                scheduleRefreshRetry(true);
-                return false;
-            }
-            qWarning() << "pacman -Sy exited with code:" << process.exitCode();
-            return false;
-        }
-
-        qWarning() << "pacman -Sy completed successfully";
-        return true;
+    if (!process.waitForStarted(5000)) {
+        qWarning() << "Failed to start pacman -Sy:" << process.errorString();
+        return false;
     }
-    return false;
+
+    if (!process.waitForFinished(60000)) { // 60 second timeout
+        if (process.error() == QProcess::Timedout) {
+            qWarning() << "pacman -Sy timed out after 60 seconds";
+        } else {
+            qWarning() << "pacman -Sy process error:" << process.errorString();
+        }
+        process.kill();
+        return false;
+    }
+
+    if (process.exitCode() != 0) {
+        QString errorOutput = QString::fromUtf8(process.readAllStandardError());
+        if (errorOutput.contains(QStringLiteral("could not lock database")) ||
+            errorOutput.contains(QStringLiteral("unable to lock database"))) {
+            scheduleRefreshRetry(true);
+            return false;
+        }
+        qWarning() << "pacman -Sy exited with code:" << process.exitCode();
+        return false;
+    }
+
+    qWarning() << "pacman -Sy completed successfully";
+    return true;
 }
 
 QStringList SystemMonitor::runPacmanQuery(bool syncDb) {
     qWarning() << "Starting pacman query: pacman -Qu";
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        QProcess process;
-        process.start(QStringLiteral("pacman"), QStringList() << QStringLiteral("-Qu"));
+    QProcess process;
+    process.start(QStringLiteral("pacman"), QStringList() << QStringLiteral("-Qu"));
 
-        if (!process.waitForStarted(5000)) {
-            qWarning() << "Failed to start pacman process:" << process.errorString();
-            return QStringList();
-        }
-
-        if (!process.waitForFinished(30000)) { // 30 second timeout
-            if (process.error() == QProcess::Timedout) {
-                qWarning() << "pacman -Qu timed out after 30 seconds";
-            } else {
-                qWarning() << "pacman process error:" << process.errorString();
-            }
-            process.kill();
-            return QStringList();
-        }
-
-        int exitCode = process.exitCode();
-        if (exitCode != 0 && exitCode != 1) {
-            QString errorOutput = QString::fromUtf8(process.readAllStandardError());
-            if (errorOutput.contains(QStringLiteral("could not lock database")) ||
-                errorOutput.contains(QStringLiteral("unable to lock database"))) {
-                scheduleRefreshRetry(syncDb);
-                return QStringList();
-            }
-            qWarning() << "pacman -Qu exited with code:" << exitCode;
-            return QStringList();
-        }
-
-        QString output = QString::fromUtf8(process.readAllStandardOutput());
-        qWarning() << "pacman -Qu output:" << output;
-        QStringList lines;
-        lines.reserve(output.count(QLatin1Char('\n')) + 1);
-        for (QStringView lineView : QStringTokenizer{output, u'\n', Qt::SkipEmptyParts}) {
-            lineView = lineView.trimmed();
-            if (!lineView.isEmpty()) {
-                lines.append(lineView.toString());
-            }
-        }
-        qWarning() << "pacman -Qu parsed" << lines.size() << "lines";
-        return lines;
+    if (!process.waitForStarted(5000)) {
+        qWarning() << "Failed to start pacman process:" << process.errorString();
+        return QStringList();
     }
-    return QStringList();
+
+    if (!process.waitForFinished(30000)) { // 30 second timeout
+        if (process.error() == QProcess::Timedout) {
+            qWarning() << "pacman -Qu timed out after 30 seconds";
+        } else {
+            qWarning() << "pacman process error:" << process.errorString();
+        }
+        process.kill();
+        return QStringList();
+    }
+
+    int exitCode = process.exitCode();
+    if (exitCode != 0 && exitCode != 1) {
+        QString errorOutput = QString::fromUtf8(process.readAllStandardError());
+        if (errorOutput.contains(QStringLiteral("could not lock database")) ||
+            errorOutput.contains(QStringLiteral("unable to lock database"))) {
+            scheduleRefreshRetry(syncDb);
+            return QStringList();
+        }
+        qWarning() << "pacman -Qu exited with code:" << exitCode;
+        return QStringList();
+    }
+
+    QString output = QString::fromUtf8(process.readAllStandardOutput());
+    qWarning() << "pacman -Qu output:" << output;
+    QStringList lines;
+    lines.reserve(output.count(QLatin1Char('\n')) + 1);
+    for (QStringView lineView : QStringTokenizer{output, u'\n', Qt::SkipEmptyParts}) {
+        lineView = lineView.trimmed();
+        if (!lineView.isEmpty()) {
+            lines.append(lineView.toString());
+        }
+    }
+    qWarning() << "pacman -Qu parsed" << lines.size() << "lines";
+    return lines;
 }
 
 QStringList SystemMonitor::runAurQuery(QString& aurHelper) {
