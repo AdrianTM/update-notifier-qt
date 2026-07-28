@@ -297,9 +297,9 @@ void SettingsDialog::save() {
        }
 
        // Check if system monitor is running to apply AUR settings
-       QDBusInterface systemMonitor(QStringLiteral("org.mxlinux.UpdateNotifierSystemMonitor"),
-                                    QStringLiteral("/org/mxlinux/UpdaterSystemMonitor"),
-                                    QStringLiteral("org.mxlinux.UpdateNotifierSystemMonitor"),
+       QDBusInterface systemMonitor(SYSTEM_DBUS_SERVICE,
+                                    SYSTEM_DBUS_PATH,
+                                    SYSTEM_DBUS_INTERFACE,
                                     QDBusConnection::systemBus());
        if (!systemMonitor.isValid()) {
            dbusSuccess = false;
