@@ -49,7 +49,6 @@ private:
     qint64 lastSummaryChange;  // Track when summary was last modified
     QTimer* checkTimer;
     int checkInterval;
-    int pendingUpgradeCount;
     bool refreshPaused = false;
     bool refreshDelayed = false;
     QAtomicInteger<bool> refreshRetryScheduled;

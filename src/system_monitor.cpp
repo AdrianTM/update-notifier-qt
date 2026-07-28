@@ -16,7 +16,6 @@ SystemMonitor::SystemMonitor(bool requireChecksum)
     , lastSummaryChange(0)
     , checkTimer(new QTimer(this))
     , checkInterval(readSetting(QStringLiteral("Settings/check_interval"), DEFAULT_CHECK_INTERVAL).toInt())
-    , pendingUpgradeCount(0)
     , refreshRetryScheduled(false)
     , refreshRetrySyncDb(false)
 {
