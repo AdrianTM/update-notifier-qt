@@ -5,7 +5,6 @@
 #include <QJsonObject>
 #include <QDBusConnection>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QAtomicInteger>
@@ -38,16 +37,8 @@ private:
     void refresh(bool syncDb);
     void scheduleRefreshRetry(bool syncDb);
     bool syncPacmanDb();
-    bool isUpdateAvailable(const QString& pkg);
     bool isPacmanLocked() const;
     QJsonObject buildState(const QStringList& repoLines, const QStringList& aurLines, bool aurEnabled, const QString& aurHelper);
-    QJsonObject parsePacmanConf(const QString& path = QStringLiteral("/etc/pacman.conf"));
-    QList<QJsonObject> parseUpdateLines(const QStringList& lines);
-    QString getLocalVersion(const QString& pkg);
-    QString getSyncVersion(const QString& pkg);
-    QString pacmanFieldOutput(const QStringList& args, const QString& field);
-    QStringList getGroupPackages(const QString& group);
-    QStringList getReplacedPackages(const QString& pkg);
     QStringList runPacmanQuery(bool syncDb);
     QStringList runAurQuery(QString& aurHelper);
 
@@ -64,5 +55,4 @@ private:
     QAtomicInteger<bool> refreshRetryScheduled;
     QAtomicInteger<bool> refreshRetrySyncDb;
     QMutex stateMutex;
-    static const QRegularExpression UPDATE_RE;
 };
