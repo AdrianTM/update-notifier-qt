@@ -231,8 +231,7 @@ update_aur_package() {
 
     if [ -z "$checksum" ]; then
         print_error "Failed to download tarball after $retries attempts"
-        print_warning "You may need to calculate checksum manually later"
-        checksum="PLACEHOLDER_NEEDS_ACTUAL_CHECKSUM"
+        exit 1
     fi
 
     # Update checksum in PKGBUILD
