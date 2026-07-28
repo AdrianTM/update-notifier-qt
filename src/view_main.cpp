@@ -1,7 +1,6 @@
 #include <QApplication>
-#include <QSystemSemaphore>
-#include <QMessageBox>
 #include <QDir>
+#include <QLockFile>
 #include <QStandardPaths>
 #include "view_and_upgrade.h"
 #include "common.h"
@@ -9,51 +8,24 @@
 int main(int argc, char *argv[]) {
     ensureNotRoot();
 
-    // Use a lock file to ensure only one instance
-    QString lockFilePath = QStandardPaths::writableLocation(QStandardPaths::TempLocation) +
-                          QStringLiteral("/update-notifier-view.lock");
-
-    QFile lockFile(lockFilePath);
-    bool alreadyRunning = false;
-    if (lockFile.exists()) {
-        // Check if the process is actually running
-        if (lockFile.open(QIODevice::ReadOnly)) {
-            QByteArray pidData = lockFile.readAll().trimmed();
-            QString pidStr = QString::fromUtf8(pidData);
-            bool ok;
-            qint64 pid = pidStr.toLongLong(&ok);
-            if (ok && pid > 0) {
-                // Check if process is still running
-                QProcess checkProcess;
-                checkProcess.start(QStringLiteral("kill"), QStringList() << QStringLiteral("-0") << QString::number(pid));
-                if (checkProcess.waitForFinished(1000) && checkProcess.exitCode() == 0) {
-                    // Process is still running
-                    alreadyRunning = true;
-                }
-            }
-            lockFile.close();
-        }
-    }
-
     QApplication app(argc, argv);
 
-    if (alreadyRunning) {
-        // Exit quietly if another instance is already running.
-        return 0;
+    QString lockDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (lockDir.isEmpty()) {
+        lockDir = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+                  + QStringLiteral("/update-notifier-qt");
+    }
+    if (!QDir().mkpath(lockDir)) {
+        return 1;
     }
 
-    // Create lock file with our PID
-    if (lockFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        lockFile.write(QByteArray::number(QApplication::applicationPid()));
-        lockFile.close();
+    QLockFile lockFile(QDir(lockDir).filePath(QStringLiteral("update-notifier-view.lock")));
+    lockFile.setStaleLockTime(0);
+    if (!lockFile.tryLock()) {
+        return lockFile.error() == QLockFile::LockFailedError ? 0 : 1;
     }
+
     ViewAndUpgrade dialog;
-
-    // Clean up lock file when app exits
-    QObject::connect(&app, &QApplication::aboutToQuit, [lockFilePath]() {
-        QFile::remove(lockFilePath);
-    });
-
     dialog.show();
     return app.exec();
 }
