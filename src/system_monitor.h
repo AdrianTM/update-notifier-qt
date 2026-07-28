@@ -36,6 +36,7 @@ private Q_SLOTS:
 
 private:
     void refresh(bool syncDb);
+    void scheduleRefreshRetry(bool syncDb);
     bool syncPacmanDb();
     bool isUpdateAvailable(const QString& pkg);
     bool isPacmanLocked() const;
@@ -47,7 +48,7 @@ private:
     QString pacmanFieldOutput(const QStringList& args, const QString& field);
     QStringList getGroupPackages(const QString& group);
     QStringList getReplacedPackages(const QString& pkg);
-    QStringList runPacmanQuery();
+    QStringList runPacmanQuery(bool syncDb);
     QStringList runAurQuery(QString& aurHelper);
 
     bool requireChecksum;
@@ -61,6 +62,7 @@ private:
     bool refreshPaused = false;
     bool refreshDelayed = false;
     QAtomicInteger<bool> refreshRetryScheduled;
+    QAtomicInteger<bool> refreshRetrySyncDb;
     QMutex stateMutex;
     static const QRegularExpression UPDATE_RE;
 };
