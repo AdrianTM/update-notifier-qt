@@ -62,4 +62,8 @@ package() {
     install -dm755 "${pkgdir}/usr/lib/systemd/user/graphical-session.target.wants"
     ln -s ../update-notifier-tray.service \
         "${pkgdir}/usr/lib/systemd/user/graphical-session.target.wants/update-notifier-tray.service"
+    # namcap flags a declared license= with nothing under
+    # /usr/share/licenses. The file is in the source; it was simply never
+    # installed.
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }
