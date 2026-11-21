@@ -4,6 +4,17 @@
 #include "common.h"
 
 int main(int argc, char *argv[]) {
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Update Notifier Qt tray"));
+    parser.addHelpOption();
+    parser.addOption({QStringLiteral("autostart"), QStringLiteral("Start automatically at login")});
+    const QByteArray option = argc == 2 ? QByteArray(argv[1]) : QByteArray();
+    if (option == "-h" || option == "--help" || option == "--help-all") {
+        QCoreApplication app(argc, argv);
+        parser.process(app);
+        return EXIT_SUCCESS;
+    }
+
     if (qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
         && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
         qWarning("update-notifier-systray: no display available (DISPLAY and WAYLAND_DISPLAY are both unset); "
@@ -11,10 +22,6 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("Update Notifier Qt tray"));
-    parser.addHelpOption();
-    parser.addOption({QStringLiteral("autostart"), QStringLiteral("Start automatically at login")});
     QApplication app(argc, argv);
     parser.process(app);
 
