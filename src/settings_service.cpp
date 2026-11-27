@@ -1,14 +1,14 @@
 #include "settings_service.h"
 #include "common.h"
 #include "settings_dialog.h"
-#include <QDBusInterface>
+#include <QDBusMessage>
 #include <QDBusConnection>
-#include <QDBusReply>
+#include <QDBusError>
 
 SettingsService::SettingsService(SettingsDialog *dialog)
     : QObject(dialog), settings(new QSettings(APP_ORG, APP_NAME, this)) {
   // Note: This service works even if not registered on D-Bus, because Set()
-  // directly calls the SystemMonitor via QDBusInterface
+  // directly calls the SystemMonitor via the system bus
 }
 
 void SettingsService::initializeSystemMonitor() {
@@ -39,36 +39,35 @@ QString SettingsService::Get(const QString &key) {
 }
 
 void SettingsService::Set(const QString &key, const QString &value) {
-  applySetting(key, value);
+  if (key == QStringLiteral("Settings/check_interval") || key == QStringLiteral("Settings/aur_enabled") ||
+      key == QStringLiteral("Settings/aur_helper")) {
+    // Preserve the session D-Bus method's completion semantics for existing clients.
+    applyMonitorSetting(key, value).waitForFinished();
+  } else {
+    storeSetting(key, value);
+  }
 }
 
-QString SettingsService::applySetting(const QString &key, const QString &value) {
-  QString error;
+void SettingsService::storeSetting(const QString &key, const QString &value) {
   settings->setValue(key, value);
   settings->sync();
-
-  // For AUR settings, also notify the system monitor directly via D-Bus
-  if (key == QStringLiteral("Settings/aur_enabled") || key == QStringLiteral("Settings/aur_helper") ||
-      key == QStringLiteral("Settings/check_interval")) {
-    QDBusInterface systemMonitor(SYSTEM_DBUS_SERVICE,
-                                 SYSTEM_DBUS_PATH,
-                                 SYSTEM_DBUS_INTERFACE,
-                                 QDBusConnection::systemBus());
-    if (systemMonitor.isValid()) {
-      if (key == QStringLiteral("Settings/check_interval")) {
-        bool ok = false;
-        int seconds = value.toInt(&ok);
-        if (ok) {
-          error = systemMonitor.call(QStringLiteral("SetCheckInterval"), seconds).errorMessage();
-        }
-      } else {
-        error = systemMonitor.call(QStringLiteral("UpdateAurSetting"), key, value).errorMessage();
-      }
-    } else {
-      error = systemMonitor.lastError().message();
-    }
-  }
-
   emit settingsChanged(key, value);
-  return error;
+}
+
+QDBusPendingCall SettingsService::applyMonitorSetting(const QString &key, const QString &value) {
+  storeSetting(key, value);
+  const bool interval = key == QStringLiteral("Settings/check_interval");
+  auto request = QDBusMessage::createMethodCall(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH,
+      SYSTEM_DBUS_INTERFACE, interval ? QStringLiteral("SetCheckInterval") : QStringLiteral("UpdateAurSetting"));
+  if (interval) {
+    bool ok;
+    const int seconds = value.toInt(&ok);
+    if (!ok) {
+      return QDBusPendingCall::fromError(QDBusError(QDBusError::InvalidArgs, QStringLiteral("Invalid check interval.")));
+    }
+    request << seconds;
+  } else {
+    request << key << value;
+  }
+  return QDBusConnection::systemBus().asyncCall(request, 180000);
 }

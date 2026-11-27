@@ -1,9 +1,10 @@
 #include "settings_dialog.h"
 #include "common.h"
 #include "settings_service.h"
-#include <QDBusConnection>
-#include <QDBusInterface>
+#include <QDBusPendingCallWatcher>
+#include <QDBusError>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QProcess>
 
 SettingsDialog::SettingsDialog(SettingsService *service, QWidget *parent)
@@ -146,13 +147,15 @@ void SettingsDialog::buildUi() {
    // Connect AUR settings
    connect(aurEnabled, &QCheckBox::toggled, this, &SettingsDialog::onAurEnabledToggled);
 
-  QDialogButtonBox *buttons = new QDialogButtonBox(
+  buttons = new QDialogButtonBox(
       QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
   connect(buttons, &QDialogButtonBox::accepted, this, &SettingsDialog::save);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
 
   QVBoxLayout *layout = new QVBoxLayout(this);
-  layout->addLayout(form);
+  fields = new QWidget(this);
+  fields->setLayout(form);
+  layout->addWidget(fields);
   layout->addWidget(aurStatus);  // Add status label below form to span full width
   layout->addStretch(1);
   layout->addWidget(buttons);
@@ -211,6 +214,9 @@ void SettingsDialog::load() {
            aurHelper->setCurrentIndex(index);
        }
    }
+   loadedInterval = checkIntervalValue->value() * checkIntervalUnit->currentData().toInt();
+   loadedAurEnabled = aurEnabled->isChecked();
+   loadedAurHelper = aurHelper->currentData().toString();
 }
 
 void SettingsDialog::updateIconPreviews(const QString &theme) {
@@ -250,63 +256,79 @@ void SettingsDialog::save() {
   writeSetting(QStringLiteral("Settings/notify"), notify->isChecked());
   writeSetting(QStringLiteral("Settings/start_at_login"),
                startLogin->isChecked());
-  // Save check interval in seconds
-  int multiplier =
-      checkIntervalUnit->currentData()
-          .toInt(); // 60 for minutes, 3600 for hours, 86400 for days
-  int intervalSeconds = checkIntervalValue->value() * multiplier;
-  writeSetting(QStringLiteral("Settings/check_interval"), intervalSeconds);
-   writeSetting(QStringLiteral("Settings/package_manager"),
-                packageManager->text().trimmed());
+  const QString manager = packageManager->text().trimmed();
+  writeSetting(QStringLiteral("Settings/package_manager"), manager);
+  if (service) {
+    service->Set(QStringLiteral("Settings/auto_hide"),
+                 autoHide->isChecked() ? QStringLiteral("true") : QStringLiteral("false"));
+    service->Set(QStringLiteral("Settings/package_manager"), manager);
+  }
 
-   // Save AUR settings to QSettings
-   writeSetting(QStringLiteral("Settings/aur_enabled"), aurEnabled->isChecked());
-   QString selectedHelper = aurEnabled->isChecked() ? aurHelper->currentData().toString() : QStringLiteral("");
-   if (aurEnabled->isChecked()) {
-       writeSetting(QStringLiteral("Settings/aur_helper"), selectedHelper);
-   }
+  auto applyChange = [this](const QString &key, const QString &value) {
+    if (!service) {
+      writeSetting(key, value);
+      saveErrors.append(QStringLiteral("The settings service is unavailable."));
+      return;
+    }
+    auto *watcher = new QDBusPendingCallWatcher(service->applyMonitorSetting(key, value), this);
+    if (watcher->isFinished()) {
+      recordSaveError(watcher->error());
+      watcher->deleteLater();
+      return;
+    }
+    ++pendingChanges;
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+      recordSaveError(watcher->error());
+      watcher->deleteLater();
+      if (--pendingChanges == 0) {
+        finishSave();
+      }
+    });
+  };
 
-   // Propagate settings via D-Bus to system services
-   // Note: State file is owned by root and will be updated by the system monitor via D-Bus
-   bool dbusSuccess = true;
-   QString errorMsg;
+  const int interval = checkIntervalValue->value() * checkIntervalUnit->currentData().toInt();
+  if (interval != loadedInterval) {
+    applyChange(QStringLiteral("Settings/check_interval"), QString::number(interval));
+  }
+  if (aurEnabled->isChecked() != loadedAurEnabled) {
+    applyChange(QStringLiteral("Settings/aur_enabled"),
+                aurEnabled->isChecked() ? QStringLiteral("true") : QStringLiteral("false"));
+  }
+  const QString helper = aurHelper->currentData().toString();
+  if (aurEnabled->isChecked() && helper != loadedAurHelper) {
+    applyChange(QStringLiteral("Settings/aur_helper"), helper);
+  }
 
-   if (!service) {
-       dbusSuccess = false;
-       errorMsg = QStringLiteral("Settings service not available. Some settings may not take effect until the application is restarted.");
-   } else {
-       service->Set(QStringLiteral("Settings/auto_hide"),
-                  autoHide->isChecked() ? QStringLiteral("true")
-                                        : QStringLiteral("false"));
-       auto applyMonitorSetting = [&](const QString &key, const QString &value) {
-           const QString error = service->applySetting(key, value);
-           if (!error.isEmpty()) {
-               dbusSuccess = false;
-               errorMsg = QStringLiteral("Could not apply system monitor settings.\n%1").arg(error);
-           }
-       };
-       applyMonitorSetting(QStringLiteral("Settings/check_interval"),
-                  QString::number(intervalSeconds));
-       service->Set(QStringLiteral("Settings/package_manager"),
-                  packageManager->text().trimmed());
-       applyMonitorSetting(QStringLiteral("Settings/aur_enabled"),
-                  aurEnabled->isChecked() ? QStringLiteral("true")
-                                         : QStringLiteral("false"));
-       if (aurEnabled->isChecked()) {
-           applyMonitorSetting(QStringLiteral("Settings/aur_helper"),
-                       aurHelper->currentData().toString());
-       }
+  if (pendingChanges == 0) {
+    finishSave();
+  } else {
+    // Keep the event loop responsive while the monitor finishes any current check.
+    fields->setEnabled(false);
+    auto *saveButton = buttons->button(QDialogButtonBox::Save);
+    saveButton->setText(QStringLiteral("Saving..."));
+    saveButton->setEnabled(false);
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("Close"));
+  }
+}
 
+void SettingsDialog::recordSaveError(const QDBusError &error) {
+  if (error.type() == QDBusError::AccessDenied) {
+    saveErrors.append(QStringLiteral("Changing system-wide settings requires administrator access (wheel group)."));
+  } else if (error.type() == QDBusError::NoReply || error.type() == QDBusError::Timeout ||
+             error.type() == QDBusError::TimedOut) {
+    saveErrors.append(QStringLiteral("The system monitor has not confirmed the changes yet."));
+  } else if (error.isValid()) {
+    saveErrors.append(error.message());
+  }
+}
 
-   }
-
-   // Show warning if D-Bus communication failed
-   if (!dbusSuccess && aurEnabled->isChecked()) {
-       QMessageBox::warning(this, QStringLiteral("Settings Saved"),
-                          QStringLiteral("Settings have been saved locally.\n\n") + errorMsg);
-   }
-
-   accept();
+void SettingsDialog::finishSave() {
+  if (!saveErrors.isEmpty()) {
+    saveErrors.removeDuplicates();
+    QMessageBox::warning(this, QStringLiteral("Settings Saved Locally"),
+                         saveErrors.join(QLatin1Char('\n')));
+  }
+  accept();
 }
 
 void SettingsDialog::updateAurHelperOptions() {

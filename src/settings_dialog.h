@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QStringList>
 #include <QComboBox>
 #include <QListWidget>
 #include <QCheckBox>
@@ -15,6 +16,7 @@
 #include <QCloseEvent>
 
 class SettingsService;
+class QDBusError;
 
 class SettingsDialog : public QDialog {
     Q_OBJECT
@@ -36,6 +38,15 @@ private:
     void updateAurHelperOptions();
 
     SettingsService* service;
+    int loadedInterval;
+    bool loadedAurEnabled;
+    QString loadedAurHelper;
+    int pendingChanges = 0;
+    QStringList saveErrors;
+    void recordSaveError(const QDBusError &error);
+    void finishSave();
+    QWidget* fields;
+    QDialogButtonBox* buttons;
 
     QCheckBox* autoHide;
     QCheckBox* notify;

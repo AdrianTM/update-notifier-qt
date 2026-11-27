@@ -1,7 +1,7 @@
 #pragma once
 
 #include <QObject>
-#include <QDBusConnection>
+#include <QDBusPendingCall>
 #include <QSettings>
 
 class SettingsDialog;
@@ -13,7 +13,7 @@ class SettingsService : public QObject {
 public:
     explicit SettingsService(SettingsDialog* dialog = nullptr);
     void initializeSystemMonitor();
-    QString applySetting(const QString& key, const QString& value);
+    QDBusPendingCall applyMonitorSetting(const QString& key, const QString& value);
 
 public Q_SLOTS:
     QString Get(const QString& key);
@@ -23,5 +23,6 @@ Q_SIGNALS:
     void settingsChanged(const QString& key, const QString& value);
 
 private:
+    void storeSetting(const QString& key, const QString& value);
     QSettings* settings;
 };
