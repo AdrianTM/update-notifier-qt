@@ -33,7 +33,6 @@ BUILD_DIR="build"
 BUILD_TYPE="Release"
 CLEAN=false
 ARCH_BUILD=false
-CHECK_INTEG=false
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
@@ -50,17 +49,12 @@ while [[ $# -gt 0 ]]; do
             ARCH_BUILD=true
             shift
             ;;
-        --check)
-            CHECK_INTEG=true
-            shift
-            ;;
         -h|--help)
             echo "Usage: $0 [OPTIONS]"
             echo "Options:"
             echo "  -d, --debug     Build in Debug mode (default: Release)"
             echo "  --clean         Clean build directory before building"
-            echo "  --arch          Build Arch Linux package (skips integrity checks)"
-            echo "  --check         Enable makepkg source integrity checks for --arch"
+            echo "  --arch          Build Arch Linux package from this checkout"
             echo "  -h, --help      Show this help message"
             exit 0
             ;;
@@ -122,12 +116,7 @@ if [ "$ARCH_BUILD" = true ]; then
     PKG_DEST_DIR="$SCRIPT_DIR/build"
     mkdir -p "$PKG_DEST_DIR"
 
-    MAKEPKG_ARGS=(-f --skipinteg --noextract)
-    if [ "$CHECK_INTEG" = true ]; then
-        MAKEPKG_ARGS=("${MAKEPKG_ARGS[@]/--skipinteg}")
-    fi
-
-    BUILDDIR="$ARCH_BUILDDIR" SRCDEST="$SCRIPT_DIR/src" PKGDEST="$PKG_DEST_DIR" makepkg "${MAKEPKG_ARGS[@]}"
+    BUILDDIR="$ARCH_BUILDDIR" SRCDEST="$SCRIPT_DIR/src" PKGDEST="$PKG_DEST_DIR" makepkg -f --noextract
 
     echo "Cleaning makepkg artifacts..."
     rm -rf pkg
