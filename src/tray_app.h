@@ -38,6 +38,7 @@ private Q_SLOTS:
   void registerTrayService();
   void registerSettingsService();
   void pollState();
+  void onRefreshFailed(const QString &reason);
   void onSummaryChanged(const QString &payload);
   void onActivated(QSystemTrayIcon::ActivationReason reason);
   void onSettingsChanged(const QString &key, const QString &value);
@@ -63,7 +64,6 @@ private:
   QAction *actionAbout;
   QAction *actionQuit;
 
-  QDBusInterface *iface;
   QDBusInterface *settingsIface;
   QTimer *pollTimer;
   TrayService *trayService;

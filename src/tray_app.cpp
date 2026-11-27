@@ -5,7 +5,8 @@
 #include "settings_service.h"
 #include "tray_service.h"
 #include <QDBusConnection>
-#include <QDBusReply>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -20,7 +21,7 @@ TrayApp::TrayApp(QApplication *app)
       tray(new QSystemTrayIcon(this)), menu(new QMenu()), actionView(nullptr),
       actionPackageInstaller(nullptr), actionRefresh(nullptr),
       actionHistory(nullptr), actionPreferences(nullptr), actionAbout(nullptr),
-      actionQuit(nullptr), iface(nullptr), settingsIface(nullptr),
+      actionQuit(nullptr), settingsIface(nullptr),
       pollTimer(new QTimer(this)), trayService(nullptr),
       settingsService(nullptr), settingsDialog(nullptr), historyDialog(nullptr),
       upgradesCount(0), repoCount(0), aurCount(0), removeCount(0), heldCount(0),
@@ -46,6 +47,8 @@ TrayApp::TrayApp(QApplication *app)
    if (settingsService) {
        settingsService->initializeSystemMonitor();
    }
+   pollState();
+   refresh();
    updateUI();
    tray->show();
 
@@ -128,10 +131,6 @@ void TrayApp::setupActions() {
 }
 
 void TrayApp::setupDBus() {
-  iface =
-      new QDBusInterface(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH, SYSTEM_DBUS_INTERFACE,
-                         QDBusConnection::systemBus(), this);
-
   settingsIface =
       new QDBusInterface(QStringLiteral("org.mxlinux.UpdateNotifierSettings"),
                          QStringLiteral("/org/mxlinux/UpdaterSettings"),
@@ -144,10 +143,10 @@ void TrayApp::setupDBus() {
   }
 
   // Connect to D-Bus signal for state changes (primary method)
-  if (iface && iface->isValid()) {
-    connect(iface, SIGNAL(summaryChanged(QString)), this,
-            SLOT(onSummaryChanged(QString)));
-  }
+  QDBusConnection::systemBus().connect(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH,
+      SYSTEM_DBUS_INTERFACE, QStringLiteral("summaryChanged"), this, SLOT(onSummaryChanged(QString)));
+  QDBusConnection::systemBus().connect(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH,
+      SYSTEM_DBUS_INTERFACE, QStringLiteral("refreshFailed"), this, SLOT(onRefreshFailed(QString)));
 
   // Monitor system monitor service restarts to re-sync settings
   QDBusConnection::systemBus().connect(
@@ -163,7 +162,6 @@ void TrayApp::setupDBus() {
   connect(pollTimer, &QTimer::timeout, this, &TrayApp::pollState);
   pollTimer->start(15 * 60 * 1000); // Poll every 15 minutes as fallback
 
-  refresh();
 }
 
 void TrayApp::registerTrayService() {
@@ -236,24 +234,33 @@ void TrayApp::registerSettingsService() {
 }
 
 void TrayApp::refresh() {
-  if (iface && iface->isValid()) {
-    iface->call(QStringLiteral("Refresh"));
-    // Immediately poll the state after triggering refresh
-    pollState();
-  } else {
-    updateUI();
-  }
+  auto request = QDBusMessage::createMethodCall(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH,
+                                                SYSTEM_DBUS_INTERFACE, QStringLiteral("Refresh"));
+  auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request, 180000), this);
+  connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+    if (watcher->isError()) {
+      onRefreshFailed(watcher->error().message());
+    }
+    watcher->deleteLater();
+  });
+}
+
+void TrayApp::onRefreshFailed(const QString &reason) {
+  checkErrors = reason;
+  updateUI();
 }
 
 void TrayApp::pollState() {
-  if (!iface || !iface->isValid()) {
-    return;
-  }
-
-  QDBusReply<QString> reply = iface->call(QStringLiteral("GetStateSummary"));
-  if (reply.isValid()) {
-    onSummaryChanged(reply.value());
-  }
+  auto request = QDBusMessage::createMethodCall(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH,
+                                                SYSTEM_DBUS_INTERFACE, QStringLiteral("GetStateSummary"));
+  auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request), this);
+  connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+    QDBusPendingReply<QString> reply = *watcher;
+    if (reply.isValid()) {
+      onSummaryChanged(reply.value());
+    }
+    watcher->deleteLater();
+  });
 }
 
 void TrayApp::onSummaryChanged(const QString &payload) {

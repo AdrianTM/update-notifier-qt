@@ -16,20 +16,15 @@ void SettingsService::initializeSystemMonitor() {
   bool aurEnabled = settings->value(QStringLiteral("Settings/aur_enabled"), false).toBool();
   QString aurHelper = settings->value(QStringLiteral("Settings/aur_helper"), QStringLiteral("")).toString();
 
-  // Send to system monitor via D-Bus
-  QDBusInterface systemMonitor(SYSTEM_DBUS_SERVICE,
-                               SYSTEM_DBUS_PATH,
-                               SYSTEM_DBUS_INTERFACE,
-                               QDBusConnection::systemBus());
-  if (systemMonitor.isValid()) {
-    systemMonitor.call(QStringLiteral("UpdateAurSetting"),
-                       QStringLiteral("Settings/aur_enabled"),
-                       aurEnabled ? QStringLiteral("true") : QStringLiteral("false"));
-    // Always send helper setting, even if empty (system monitor will auto-detect)
-    systemMonitor.call(QStringLiteral("UpdateAurSetting"),
-                       QStringLiteral("Settings/aur_helper"),
-                       aurHelper);
-  }
+  auto sendAurSetting = [](const QString &key, const QString &value) {
+    auto request = QDBusMessage::createMethodCall(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH,
+        SYSTEM_DBUS_INTERFACE, QStringLiteral("UpdateAurSetting"));
+    request << key << value;
+    QDBusConnection::systemBus().call(request, QDBus::NoBlock);
+  };
+  sendAurSetting(QStringLiteral("Settings/aur_enabled"),
+                 aurEnabled ? QStringLiteral("true") : QStringLiteral("false"));
+  sendAurSetting(QStringLiteral("Settings/aur_helper"), aurHelper);
 }
 
 QString SettingsService::Get(const QString &key) {
