@@ -11,12 +11,44 @@
 #include <QStringTokenizer>
 #include <QStringView>
 #include <QStandardPaths>
+#include <QRegularExpression>
 
 namespace {
 void useStableQueryLocale(QProcess &process) {
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
     process.setProcessEnvironment(env);
+}
+
+bool querySucceeded(QProcess &process) {
+    if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
+        return true;
+    }
+
+    const QString diagnostics = QString::fromUtf8(process.readAllStandardError()).trimmed();
+    if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 1) {
+        // A no-updates result can include warnings. Treat unfamiliar diagnostics as failures.
+        static const QRegularExpression color(QStringLiteral(R"(\x1b\[[0-9;]*m)"));
+        static const QRegularExpression warning(QStringLiteral(
+            R"(^(?:(?:->|::|==>)\s*)?(?:warning:|missing AUR packages:|)"
+            R"(orphan \(unmaintained\) AUR packages:|flagged out of date AUR packages:|)"
+            R"(packages not in the AUR:|packages marked out of date:|)"
+            R"([^\s:]+: local \([^)]+\) is newer than (?:AUR|remote) \())"),
+            QRegularExpression::CaseInsensitiveOption);
+        bool warningsOnly = true;
+        for (QString line : diagnostics.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            line = line.remove(color).trimmed();
+            if (!line.isEmpty() && !warning.match(line).hasMatch()) {
+                warningsOnly = false;
+                break;
+            }
+        }
+        if (warningsOnly) {
+            return true;
+        }
+    }
+    qWarning() << process.program() << "query failed:" << process.exitCode() << diagnostics;
+    return false;
 }
 
 QString pacmanDbPath() {
@@ -365,10 +397,7 @@ std::optional<QStringList> SystemMonitor::runPacmanQuery() {
         return std::nullopt;
     }
 
-    int exitCode = process.exitCode();
-    if (process.exitStatus() != QProcess::NormalExit ||
-        (exitCode != 0 && (exitCode != 1 || !process.readAllStandardError().trimmed().isEmpty()))) {
-        qWarning() << "pacman -Qu exited with code:" << exitCode;
+    if (!querySucceeded(process)) {
         return std::nullopt;
     }
 
@@ -446,10 +475,7 @@ std::optional<QStringList> SystemMonitor::runAurQuery(QString& aurHelper) {
         return std::nullopt;
     }
 
-    int exitCode = process.exitCode();
-    if (process.exitStatus() != QProcess::NormalExit ||
-        (exitCode != 0 && (exitCode != 1 || !process.readAllStandardError().trimmed().isEmpty()))) {
-        qWarning() << aurHelper << "-Qua exited with code:" << exitCode;
+    if (!querySucceeded(process)) {
         return std::nullopt;
     }
 
