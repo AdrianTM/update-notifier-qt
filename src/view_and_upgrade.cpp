@@ -300,9 +300,10 @@ bool ViewAndUpgrade::launchInTerminal(const QString& command, const QStringList&
     // Add completion message and wait for user to press Enter
     // This ensures the terminal stays open after the command completes
     static const QString completionMessage =
-        QStringLiteral("; busctl --system --expect-reply=no call %1 %2 %1 Refresh; echo ''; echo '===================='; echo 'Update completed!'; "
-                       "echo 'Press Enter to close this window...'; echo '===================='; "
-                       "read -r; exit").arg(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH);
+        QStringLiteral("; result=$?; busctl --system --expect-reply=no call %1 %2 %1 Refresh; "
+                       "if [ \"$result\" -eq 0 ]; then echo 'Update completed!'; "
+                       "else echo \"Update failed (exit code $result).\"; fi; "
+                       "echo 'Press Enter to close this window...'; read -r; exit \"$result\"").arg(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH);
 
     QStringList fullParts;
     fullParts.reserve(args.size() + 1);
