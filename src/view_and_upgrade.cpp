@@ -20,10 +20,6 @@ QString shellQuoteArgument(const QString &arg) {
     if (arg.isEmpty()) {
         return QStringLiteral("''");
     }
-    if (!arg.contains(QLatin1Char(' ')) && !arg.contains(QLatin1Char('\t')) &&
-        !arg.contains(QLatin1Char('\n')) && !arg.contains(QLatin1Char('\''))) {
-        return arg;
-    }
     QString quoted = QStringLiteral("'");
     quoted.reserve(arg.size() + 2);
     for (QChar ch : arg) {
@@ -37,14 +33,6 @@ QString shellQuoteArgument(const QString &arg) {
     return quoted;
 }
 
-QStringList shellQuoteArguments(const QStringList &args) {
-    QStringList quoted;
-    quoted.reserve(args.size());
-    for (const QString &arg : args) {
-        quoted.append(shellQuoteArgument(arg));
-    }
-    return quoted;
-}
 } // namespace
 
 ViewAndUpgrade::ViewAndUpgrade(QWidget* parent)
@@ -219,7 +207,7 @@ void ViewAndUpgrade::applyState(const QString& payload) {
     QTreeWidgetItem* repoItem = nullptr;
     if (repoCount > 0) {
         repoItem = new QTreeWidgetItem(treeWidget);
-        repoItem->setText(0, QStringLiteral("Official Repository Updates (%1)").arg(repoCount));
+        repoItem->setText(0, QStringLiteral("Full system upgrade (%1 repository updates)").arg(repoCount));
         repoItem->setFlags(repoItem->flags() | Qt::ItemIsUserCheckable);
         repoItem->setCheckState(0, Qt::Checked);
         repoItem->setData(0, Qt::UserRole, QStringLiteral("repo_branch"));
@@ -228,9 +216,7 @@ void ViewAndUpgrade::applyState(const QString& payload) {
         for (const QJsonValue& value : packages) {
             QTreeWidgetItem* item = new QTreeWidgetItem(repoItem);
             item->setText(0, value.toString());
-            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-            item->setCheckState(0, Qt::Checked);
-            item->setData(0, Qt::UserRole, QStringLiteral("repo_package"));
+            item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
         }
     }
 
@@ -369,108 +355,47 @@ bool ViewAndUpgrade::launchInTerminal(const QString& command, const QStringList&
 
 void ViewAndUpgrade::upgrade() {
     // Collect selected packages from tree, separated by type
-    QStringList repoPackages;
+    bool upgradeSystem = false;
     QStringList aurPackages;
-
-    // Iterate once to collect packages (avoiding double iteration for capacity estimation)
     QTreeWidgetItemIterator it(treeWidget, QTreeWidgetItemIterator::Checked);
     while (*it) {
-        QTreeWidgetItem* item = *it;
-        QString itemType = item->data(0, Qt::UserRole).toString();
-
-        if (itemType == QStringLiteral("repo_package") || itemType == QStringLiteral("aur_package")) {
-            // Extract package name (first word before space)
-            QString packageInfo = item->text(0);
-            QStringView infoView(packageInfo);
-            qsizetype spaceIndex = infoView.indexOf(u' ');
-            QString packageName =
-                (spaceIndex < 0 ? infoView : infoView.left(spaceIndex))
-                    .toString();
-
-            if (itemType == QStringLiteral("repo_package")) {
-                repoPackages.append(packageName);
-            } else if (itemType == QStringLiteral("aur_package")) {
-                aurPackages.append(packageName);
-            }
+        const auto *item = *it;
+        const QString type = item->data(0, Qt::UserRole).toString();
+        if (type == QStringLiteral("repo_branch")) {
+            upgradeSystem = true;
+        } else if (type == QStringLiteral("aur_package")) {
+            aurPackages.append(item->text(0).section(QLatin1Char(' '), 0, 0));
         }
         ++it;
     }
 
-    if (repoPackages.isEmpty() && aurPackages.isEmpty()) {
+    if (!upgradeSystem && aurPackages.isEmpty()) {
         QMessageBox::information(this, QStringLiteral("No Packages Selected"),
-                                QStringLiteral("Please select at least one package to upgrade."));
+                                 QStringLiteral("Please select an upgrade to run."));
         return;
     }
 
-    // Determine command and arguments based on package type
-    QString command;
-    QStringList args;
-    QString fullBashCommand;
-
-    if (!repoPackages.isEmpty() && !aurPackages.isEmpty()) {
-        // MIXED: Sequential execution in same terminal - repo packages first, then AUR
-        QString aurHelper = readSetting(QStringLiteral("Settings/aur_helper"), QStringLiteral("")).toString();
-        if (aurHelper.isEmpty()) {
-            aurHelper = detectAurHelper();
-            if (aurHelper.isEmpty()) {
-                QMessageBox::warning(this, QStringLiteral("AUR Helper Not Found"),
-                                    QStringLiteral("No AUR helper found. Please install paru, yay, or another AUR helper."));
-                return;
-            }
+    QString command = QStringLiteral("sudo");
+    QStringList args{QStringLiteral("pacman"), QStringLiteral("-Syu")};
+    if (!aurPackages.isEmpty()) {
+        QString helper = readSetting(QStringLiteral("Settings/aur_helper")).toString();
+        if (helper.isEmpty()) {
+            helper = detectAurHelper();
         }
-
-        // Build compound bash command for sequential execution
-        QStringList repoArgs = shellQuoteArguments(repoPackages);
-        QStringList aurArgs = shellQuoteArguments(aurPackages);
-        QString sudoPacmanCommand = QStringLiteral("sudo pacman -S %1").arg(repoArgs.join(QLatin1Char(' ')));
-        QString aurCommand = QStringLiteral("%1 -S %2").arg(shellQuoteArgument(aurHelper), aurArgs.join(QLatin1Char(' ')));
-
-        fullBashCommand = QStringLiteral(
-            "echo 'Upgrading repository packages...'; "
-            "echo 'Command: %1'; "
-            "%2; "
-            "if [ $? -eq 0 ]; then "
-            "  echo ''; echo '===================='; echo 'Repository update completed! Continuing with AUR updates...'; echo '===================='; echo ''; "
-            "  echo 'Upgrading AUR packages...'; "
-            "  echo 'Command: %3'; "
-            "  %4; "
-            "else "
-            "  echo ''; echo '===================='; echo 'Repository package upgrade failed. Stopping.'; echo '===================='; exit 1; "
-            "fi"
-        ).arg(shellQuoteArgument(sudoPacmanCommand),
-              sudoPacmanCommand,
-              shellQuoteArgument(aurCommand),
-              aurCommand);
-
-        command = QStringLiteral("bash");
-        args << QStringLiteral("-c") << fullBashCommand;
-
-    } else if (!repoPackages.isEmpty()) {
-        // REPO-ONLY: Use sudo + pacman (changed from pkexec) with command display
-        QStringList quotedRepoPackages = shellQuoteArguments(repoPackages);
-        QString pacmanCommand = QStringLiteral("sudo pacman -S %1").arg(quotedRepoPackages.join(QLatin1Char(' ')));
-        fullBashCommand = QStringLiteral(
-            "echo 'Upgrading repository packages...'; "
-            "echo 'Command: %1'; "
-            "%2"
-        ).arg(shellQuoteArgument(pacmanCommand), pacmanCommand);
-
-        command = QStringLiteral("bash");
-        args << QStringLiteral("-c") << fullBashCommand;
-
-    } else if (!aurPackages.isEmpty()) {
-        // AUR-ONLY: Use AUR helper
-        command = readSetting(QStringLiteral("Settings/aur_helper"), QStringLiteral("")).toString();
-        if (command.isEmpty()) {
-            command = detectAurHelper();
-            if (command.isEmpty()) {
-                QMessageBox::warning(this, QStringLiteral("AUR Helper Not Found"),
-                                    QStringLiteral("No AUR helper found. Please install paru, yay, or another AUR helper."));
-                return;
-            }
+        if (helper.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("AUR Helper Not Found"),
+                                 QStringLiteral("Please install an AUR helper such as paru or yay."));
+            return;
         }
-        args << QStringLiteral("-S");
-        args << aurPackages;
+        command = helper;
+        args = QStringList{QStringLiteral("-S"), QStringLiteral("--")} + aurPackages;
+        if (upgradeSystem) {
+            args.prepend(command);
+            args.prepend(QStringLiteral("upgrade"));
+            args.prepend(QStringLiteral("sudo pacman -Syu && exec \"$@\""));
+            args.prepend(QStringLiteral("-c"));
+            command = QStringLiteral("bash");
+        }
     }
 
     // Launch upgrade in terminal
@@ -498,7 +423,7 @@ void ViewAndUpgrade::onSelectAllToggled(bool checked) {
         QTreeWidgetItem* item = *it;
         QString itemType = item->data(0, Qt::UserRole).toString();
         if (itemType == QStringLiteral("repo_branch") || itemType == QStringLiteral("aur_branch") ||
-            itemType == QStringLiteral("repo_package") || itemType == QStringLiteral("aur_package")) {
+            itemType == QStringLiteral("aur_package")) {
             item->setCheckState(0, checked ? Qt::Checked : Qt::Unchecked);
         }
         ++it;
@@ -513,21 +438,14 @@ void ViewAndUpgrade::onTreeItemChanged(QTreeWidgetItem* item, int column) {
     QString itemType = item->data(0, Qt::UserRole).toString();
     Qt::CheckState checkState = item->checkState(0);
 
-    if (itemType == QStringLiteral("repo_branch")) {
-        // When repo branch is toggled, toggle all repo packages
-        suppressItemChanged = true;
-        for (int i = 0; i < item->childCount(); ++i) {
-            item->child(i)->setCheckState(0, checkState);
-        }
-        suppressItemChanged = false;
-    } else if (itemType == QStringLiteral("aur_branch")) {
+    if (itemType == QStringLiteral("aur_branch")) {
         // When AUR branch is toggled, toggle all AUR packages
         suppressItemChanged = true;
         for (int i = 0; i < item->childCount(); ++i) {
             item->child(i)->setCheckState(0, checkState);
         }
         suppressItemChanged = false;
-    } else if (itemType == QStringLiteral("repo_package") || itemType == QStringLiteral("aur_package")) {
+    } else if (itemType == QStringLiteral("aur_package")) {
         QTreeWidgetItem* parent = item->parent();
         if (parent) {
             bool allChecked = true;
@@ -549,7 +467,7 @@ void ViewAndUpgrade::onTreeItemChanged(QTreeWidgetItem* item, int column) {
     while (*it) {
         QTreeWidgetItem* checkItem = *it;
         QString checkItemType = checkItem->data(0, Qt::UserRole).toString();
-        if ((checkItemType == QStringLiteral("repo_package") || checkItemType == QStringLiteral("aur_package")) &&
+        if ((checkItemType == QStringLiteral("repo_branch") || checkItemType == QStringLiteral("aur_package")) &&
             checkItem->checkState(0) != Qt::Checked) {
             allChecked = false;
             break;
