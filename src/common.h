@@ -57,7 +57,7 @@ QVariant readSetting(const QString &key,
 bool readBoolSetting(const QString &key, bool defaultValue);
 bool ensureNotRoot();
 void writeSetting(const QString &key, const QVariant &value);
-void writeState(const QJsonObject &state,
+bool writeState(const QJsonObject &state,
                 const QString &path = STATE_FILE_PATH);
 QString detectAurHelper();
 // Fixed allowlist of AUR helpers the root daemon is permitted to execute.

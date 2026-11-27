@@ -137,7 +137,12 @@ void SystemMonitor::UpdateAurSetting(const QString& key, const QString& value) {
     }
 
     // Write the updated state to file
-    writeState(state);
+    if (!writeState(state)) {
+        if (calledFromDBus()) {
+            sendErrorReply(QDBusError::Failed, QStringLiteral("Could not save monitor settings."));
+        }
+        return;
+    }
 
     // Invalidate cache since state changed
     cachedStateJson.clear();
@@ -191,7 +196,14 @@ void SystemMonitor::refresh(bool manual) {
     //  Write the new state (AUR settings already included from buildState)
     {
         QMutexLocker locker(&stateMutex);
-        writeState(newState);
+        if (!writeState(newState)) {
+            const QString error = QStringLiteral("Could not save the update check result.");
+            emit refreshFailed(error);
+            if (calledFromDBus()) {
+                sendErrorReply(QDBusError::Failed, error);
+            }
+            return;
+        }
 
         // Invalidate cache since state changed
         cachedStateJson.clear();

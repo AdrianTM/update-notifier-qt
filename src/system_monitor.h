@@ -30,6 +30,7 @@ public Q_SLOTS:
     void UpdateAurSetting(const QString& key, const QString& value);
 
 Q_SIGNALS:
+    void refreshFailed(const QString& reason);
     void stateChanged(const QString& state);
     void summaryChanged(const QString& summary);
 

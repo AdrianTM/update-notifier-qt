@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QProcess>
+#include <QSaveFile>
 
 bool ensureNotRoot() {
   if (geteuid() == 0) {
@@ -56,32 +57,33 @@ QString stateChecksum(const QJsonObject &state) {
       QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex());
 }
 
-void writeState(const QJsonObject &state, const QString &path) {
+bool writeState(const QJsonObject &state, const QString &path) {
   QDir dir(QFileInfo(path).absolutePath());
   if (!dir.exists()) {
     if (!dir.mkpath(QStringLiteral("."))) {
       qWarning() << "Failed to create directory for state file:" << dir.absolutePath();
-      return;
+      return false;
     }
   }
 
   QJsonObject payload;
   payload[QStringLiteral("state")] = state;
   payload[QStringLiteral("checksum")] = stateChecksum(state);
-  QFile file(path);
+  QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly)) {
     qWarning() << "Failed to open state file for writing:" << path
                << "Error:" << file.errorString();
-    return;
+    return false;
   }
 
   QJsonDocument doc(payload);
-  qint64 bytesWritten = file.write(doc.toJson(QJsonDocument::Indented));
-  if (bytesWritten == -1) {
+  const QByteArray data = doc.toJson(QJsonDocument::Indented);
+  if (file.write(data) != data.size() || !file.commit()) {
     qWarning() << "Failed to write to state file:" << path
                << "Error:" << file.errorString();
+    return false;
   }
-  file.close();
+  return true;
 }
 
 QJsonObject readState(const QString &path, bool requireChecksum) {
