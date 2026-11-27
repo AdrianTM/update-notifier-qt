@@ -51,7 +51,6 @@ TrayApp::TrayApp(QApplication *app)
    pollState();
    refresh();
    updateUI();
-   tray->show();
 
   qDebug() << "TrayApp initialization complete";
 
