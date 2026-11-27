@@ -1,6 +1,7 @@
 #include "system_monitor.h"
 #include "common.h"
 #include <QDebug>
+#include <limits>
 #include <QDBusMessage>
 #include <QJsonArray>
 #include <QDateTime>
@@ -26,7 +27,7 @@ SystemMonitor::SystemMonitor(bool requireChecksum)
     , cachedSummaryJson()
     , lastSummaryChange(0)
     , checkTimer(new QTimer(this))
-    , checkInterval(readSetting(QStringLiteral("Settings/check_interval"), DEFAULT_CHECK_INTERVAL).toInt())
+    , checkInterval(qBound(60, readSetting(QStringLiteral("Settings/check_interval"), DEFAULT_CHECK_INTERVAL).toInt(), MAX_CHECK_INTERVAL))
     , refreshRetryScheduled(false)
     , refreshRetryManual(false)
 {
@@ -46,8 +47,26 @@ SystemMonitor::SystemMonitor(bool requireChecksum)
         }
     }
     
-    connect(checkTimer, &QTimer::timeout, this, qOverload<>(&SystemMonitor::refresh));
-    checkTimer->start(checkInterval * 1000);
+    checkTimer->setSingleShot(true);
+    connect(checkTimer, &QTimer::timeout, this, [this] {
+        if (checkDeadline.hasExpired()) {
+            scheduleCheck(checkInterval);
+            refresh();
+        } else {
+            armCheckTimer();
+        }
+    });
+    scheduleCheck(checkInterval);
+}
+
+void SystemMonitor::scheduleCheck(int seconds) {
+    checkDeadline.setRemainingTime(qint64(seconds) * 1000);
+    armCheckTimer();
+}
+
+void SystemMonitor::armCheckTimer() {
+    // QTimer accepts at most INT_MAX milliseconds per wake-up.
+    checkTimer->start(int(qMin<qint64>(checkDeadline.remainingTime(), std::numeric_limits<int>::max())));
 }
 
 QString SystemMonitor::GetState() {
@@ -92,16 +111,13 @@ void SystemMonitor::Refresh() {
 }
 
 void SystemMonitor::DelayRefresh(int seconds) {
-    int delaySeconds = qMax(5, seconds);
-    checkTimer->start(delaySeconds * 1000);
-    refreshDelayed = true;
+    scheduleCheck(qBound(5, seconds, MAX_CHECK_INTERVAL));
 }
 
 void SystemMonitor::SetCheckInterval(int seconds) {
-    checkInterval = qMax(60, seconds);
+    checkInterval = qBound(60, seconds, MAX_CHECK_INTERVAL);
     writeSetting(QStringLiteral("Settings/check_interval"), checkInterval);
-    checkTimer->start(checkInterval * 1000);
-    refreshDelayed = false;
+    scheduleCheck(checkInterval);
 }
 
 void SystemMonitor::SetRefreshPaused(bool paused) {
@@ -226,10 +242,6 @@ void SystemMonitor::refresh(bool manual) {
     lastSummaryChange = QDateTime::currentSecsSinceEpoch();
     emit summaryChanged(cachedSummaryJson);
 
-    if (refreshDelayed) {
-        checkTimer->start(checkInterval * 1000);
-        refreshDelayed = false;
-    }
 }
 
 void SystemMonitor::scheduleRefreshRetry(bool manual) {

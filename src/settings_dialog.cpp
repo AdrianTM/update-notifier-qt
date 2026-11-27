@@ -116,7 +116,7 @@ void SettingsDialog::buildUi() {
             } else if (multiplier == 3600) {        // Hours
               checkIntervalValue->setMaximum(24);   // 24 hours
             } else if (multiplier == 86400) {       // Days
-              checkIntervalValue->setMaximum(30);   // 30 days
+              checkIntervalValue->setMaximum(MAX_CHECK_INTERVAL / 86400);
             }
           });
 

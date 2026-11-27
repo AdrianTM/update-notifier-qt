@@ -3,6 +3,7 @@
 #include <optional>
 #include <QObject>
 #include <QTimer>
+#include <QDeadlineTimer>
 #include <QJsonObject>
 #include <QDBusConnection>
 #include <QDBusContext>
@@ -54,7 +55,9 @@ private:
     QTimer* checkTimer;
     int checkInterval;
     QDBusServiceWatcher pauseOwners;
-    bool refreshDelayed = false;
+    QDeadlineTimer checkDeadline;
+    void scheduleCheck(int seconds);
+    void armCheckTimer();
     QAtomicInteger<bool> refreshRetryScheduled;
     QAtomicInteger<bool> refreshRetryManual;
     QMutex stateMutex;

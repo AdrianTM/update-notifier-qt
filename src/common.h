@@ -26,6 +26,7 @@ const QString STATE_FILE_PATH = STATE_DIR_PATH + QStringLiteral("/state.json");
 const QString DEFAULT_DATA_ROOT_PATH =
     QStringLiteral("/usr/share/update-notifier-qt");
 
+constexpr int MAX_CHECK_INTERVAL = 30 * 24 * 60 * 60;
 const int DEFAULT_CHECK_INTERVAL = 60 * 60; // 60 minutes
 
 // D-Bus service constants (shared across all three executables)
