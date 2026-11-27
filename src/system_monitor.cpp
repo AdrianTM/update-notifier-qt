@@ -193,8 +193,10 @@ void SystemMonitor::refresh(bool manual) {
 
     auto previousLines = [&previous](const QString &key, const QString &heldKey) {
         QStringList lines;
-        for (const auto &entry : previous[key].toArray() + previous[heldKey].toArray()) {
-            lines.append(entry.toString());
+        for (const auto &source : {key, heldKey}) {
+            for (const auto &entry : previous[source].toArray()) {
+                lines.append(entry.toString());
+            }
         }
         return lines;
     };
