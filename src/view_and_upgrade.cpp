@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QDBusReply>
+#include <QDBusServiceWatcher>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
@@ -65,21 +66,21 @@ ViewAndUpgrade::ViewAndUpgrade(QWidget* parent)
 
 ViewAndUpgrade::~ViewAndUpgrade() {
     if (iface && iface->isValid()) {
-        iface->call(QStringLiteral("SetRefreshPaused"), false);
+        iface->asyncCall(QStringLiteral("SetRefreshPaused"), false);
     }
 }
 
 void ViewAndUpgrade::closeEvent(QCloseEvent* event) {
     event->accept();
     if (iface && iface->isValid()) {
-        iface->call(QStringLiteral("SetRefreshPaused"), false);
+        iface->asyncCall(QStringLiteral("SetRefreshPaused"), false);
     }
 }
 
 void ViewAndUpgrade::showEvent(QShowEvent* event) {
     QDialog::showEvent(event);
     if (iface && iface->isValid()) {
-        iface->call(QStringLiteral("SetRefreshPaused"), true);
+        iface->asyncCall(QStringLiteral("SetRefreshPaused"), true);
     }
 }
 
@@ -132,6 +133,17 @@ void ViewAndUpgrade::setupDBus() {
         QDBusConnection::systemBus(),
         this
     );
+    iface->setTimeout(180000);
+    auto bus = QDBusConnection::systemBus();
+    bus.connect(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH, SYSTEM_DBUS_INTERFACE,
+                QStringLiteral("stateChanged"), this, SLOT(onStateChanged(QString)));
+    bus.connect(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH, SYSTEM_DBUS_INTERFACE,
+                QStringLiteral("refreshFailed"), this, SLOT(onRefreshFailed(QString)));
+    auto *watcher = new QDBusServiceWatcher(SYSTEM_DBUS_SERVICE, bus,
+        QDBusServiceWatcher::WatchForUnregistration, this);
+    connect(watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this] {
+        onRefreshFailed(QStringLiteral("System monitor disconnected."));
+    });
 }
 
 void ViewAndUpgrade::refresh() {
@@ -145,9 +157,21 @@ void ViewAndUpgrade::refresh() {
     QDBusPendingCall pending = iface->asyncCall(QStringLiteral("Refresh"));
     auto *watcher = new QDBusPendingCallWatcher(pending, this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+        if (watcher->isError()) {
+            onRefreshFailed(watcher->error().message());
+        }
         watcher->deleteLater();
-        loadState();
     });
+}
+
+void ViewAndUpgrade::onStateChanged(const QString &payload) {
+    applyState(payload);
+    setRefreshing(false);
+}
+
+void ViewAndUpgrade::onRefreshFailed(const QString &reason) {
+    countsLabel->setText(reason);
+    setRefreshing(false);
 }
 
 void ViewAndUpgrade::loadState() {
@@ -161,6 +185,9 @@ void ViewAndUpgrade::loadState() {
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
         QDBusPendingReply<QString> reply = *watcher;
         watcher->deleteLater();
+        if (!buttonRefresh->isEnabled()) {
+            return;
+        }
         if (!reply.isValid()) {
             countsLabel->setText(QStringLiteral("Unable to query system monitor."));
             setRefreshing(false);
@@ -248,6 +275,7 @@ void ViewAndUpgrade::setRefreshing(bool refreshing) {
     if (!statusLayout) {
         return;
     }
+    buttonRefresh->setEnabled(!refreshing);
     QWidget *target = refreshing ? static_cast<QWidget *>(refreshProgress)
                                  : static_cast<QWidget *>(countsLabel);
     statusLayout->setCurrentWidget(target);
@@ -382,8 +410,7 @@ void ViewAndUpgrade::upgrade() {
     }
 
     countsLabel->setText(QStringLiteral("Upgrade in progress in terminal..."));
-    // Refresh the UI from cached state only; avoid forcing a pacman refresh mid-upgrade
-    QTimer::singleShot(3000, this, &ViewAndUpgrade::loadState);
+
 }
 
 void ViewAndUpgrade::onSelectAllToggled(bool checked) {

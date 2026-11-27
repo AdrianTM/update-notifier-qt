@@ -29,6 +29,8 @@ protected:
 private Q_SLOTS:
     void refresh();
     void upgrade();
+    void onStateChanged(const QString &payload);
+    void onRefreshFailed(const QString &reason);
     void onSelectAllToggled(bool checked);
     void onTreeItemChanged(QTreeWidgetItem* item, int column);
 
