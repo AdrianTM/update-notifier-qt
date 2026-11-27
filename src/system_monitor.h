@@ -56,6 +56,7 @@ private:
     int checkInterval;
     bool initialCheckPending = true;
     QDBusServiceWatcher pauseOwners;
+    QDeadlineTimer lastCheckStarted = QDeadlineTimer::current();
     QDeadlineTimer checkDeadline;
     void scheduleCheck(int seconds);
     void armCheckTimer();

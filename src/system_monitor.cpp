@@ -167,10 +167,15 @@ void SystemMonitor::DelayRefresh(int seconds) {
 }
 
 void SystemMonitor::SetCheckInterval(int seconds) {
-    checkInterval = qBound(60, seconds, MAX_CHECK_INTERVAL);
+    const int interval = qBound(60, seconds, MAX_CHECK_INTERVAL);
+    if (interval == checkInterval) {
+        return;
+    }
+    checkInterval = interval;
     writeSetting(QStringLiteral("Settings/check_interval"), checkInterval);
     if (!initialCheckPending) {
-        scheduleCheck(checkInterval);
+        checkDeadline = lastCheckStarted + qint64(checkInterval) * 1000;
+        armCheckTimer();
     }
 }
 
@@ -235,6 +240,7 @@ void SystemMonitor::refresh(bool manual) {
         scheduleRefreshRetry(manual);
         return;
     }
+    lastCheckStarted = QDeadlineTimer::current();
     if (initialCheckPending) {
         // An explicit refresh can satisfy the startup check before its timer fires.
         initialCheckPending = false;
