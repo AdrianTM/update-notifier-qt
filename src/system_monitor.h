@@ -34,12 +34,12 @@ private Q_SLOTS:
     void refresh();
 
 private:
-    void refresh(bool syncDb);
-    void scheduleRefreshRetry(bool syncDb);
+    void refresh(bool manual);
+    void scheduleRefreshRetry(bool manual);
     bool syncPacmanDb();
     bool isPacmanLocked() const;
     QJsonObject buildState(const QStringList& repoLines, const QStringList& aurLines, bool aurEnabled, const QString& aurHelper);
-    QStringList runPacmanQuery(bool syncDb);
+    QStringList runPacmanQuery();
     QStringList runAurQuery(QString& aurHelper);
 
     bool requireChecksum;
@@ -52,6 +52,6 @@ private:
     bool refreshPaused = false;
     bool refreshDelayed = false;
     QAtomicInteger<bool> refreshRetryScheduled;
-    QAtomicInteger<bool> refreshRetrySyncDb;
+    QAtomicInteger<bool> refreshRetryManual;
     QMutex stateMutex;
 };

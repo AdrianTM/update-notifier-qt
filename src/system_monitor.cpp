@@ -7,6 +7,10 @@
 #include <QStringView>
 #include <QStandardPaths>
 
+namespace {
+const QString checkDbPath = STATE_DIR_PATH + QStringLiteral("/check-db");
+}
+
 SystemMonitor::SystemMonitor(bool requireChecksum)
     : QObject()
     , requireChecksum(requireChecksum)
@@ -17,7 +21,7 @@ SystemMonitor::SystemMonitor(bool requireChecksum)
     , checkTimer(new QTimer(this))
     , checkInterval(readSetting(QStringLiteral("Settings/check_interval"), DEFAULT_CHECK_INTERVAL).toInt())
     , refreshRetryScheduled(false)
-    , refreshRetrySyncDb(false)
+    , refreshRetryManual(false)
 {
     // Ensure state file exists on startup
     {
@@ -125,20 +129,16 @@ void SystemMonitor::refresh() {
     refresh(false);
 }
 
-void SystemMonitor::refresh(bool syncDb) {
-    if (refreshPaused && !syncDb) {
+void SystemMonitor::refresh(bool manual) {
+    if (refreshPaused && !manual) {
         return;
     }
     if (isPacmanLocked()) {
-        scheduleRefreshRetry(syncDb);
+        scheduleRefreshRetry(manual);
         return;
     }
     refreshRetryScheduled.storeRelease(false);
-    if (syncDb) {
-        syncPacmanDb();
-    }
-
-    QStringList repoLines = runPacmanQuery(syncDb);
+    QStringList repoLines = syncPacmanDb() ? runPacmanQuery() : QStringList();
     QStringList aurLines;
 
     // Read AUR settings from state file (protected by mutex) - read once and cache
@@ -201,15 +201,15 @@ void SystemMonitor::refresh(bool syncDb) {
     }
 }
 
-void SystemMonitor::scheduleRefreshRetry(bool syncDb) {
-    if (syncDb) {
-        refreshRetrySyncDb.storeRelease(true);
+void SystemMonitor::scheduleRefreshRetry(bool manual) {
+    if (manual) {
+        refreshRetryManual.storeRelease(true);
     }
     if (refreshRetryScheduled.testAndSetRelease(false, true)) {
         QTimer::singleShot(5000, this, [this]() {
-            const bool retrySyncDb = refreshRetrySyncDb.fetchAndStoreOrdered(false);
+            const bool retryManual = refreshRetryManual.fetchAndStoreOrdered(false);
             refreshRetryScheduled.storeRelease(false);
-            refresh(retrySyncDb);
+            refresh(retryManual);
         });
     }
 }
@@ -219,9 +219,29 @@ bool SystemMonitor::isPacmanLocked() const {
 }
 
 bool SystemMonitor::syncPacmanDb() {
-    qWarning() << "Starting pacman DB sync: pacman -Sy";
+    QProcess config;
+    config.start(QStringLiteral("pacman-conf"), {QStringLiteral("DBPath")});
+    if (!config.waitForFinished(5000) || config.exitStatus() != QProcess::NormalExit || config.exitCode() != 0) {
+        qWarning() << "Unable to determine the pacman database path";
+        return false;
+    }
+    const QString liveDb = QString::fromUtf8(config.readAllStandardOutput()).trimmed();
+    const QString local = QDir(liveDb).filePath(QStringLiteral("local"));
+    const QString link = QDir(checkDbPath).filePath(QStringLiteral("local"));
+    if (!QDir::isAbsolutePath(liveDb) || !QFileInfo(local).isDir() || !QDir().mkpath(checkDbPath)) {
+        return false;
+    }
+    if (QFileInfo(link).symLinkTarget() != local) {
+        if (QFileInfo(link).isSymLink() && !QFile::remove(link)) {
+            return false;
+        }
+        if (!QFile::link(local, link)) {
+            return false;
+        }
+    }
+
     QProcess process;
-    process.start(QStringLiteral("pacman"), QStringList() << QStringLiteral("-Sy"));
+    process.start(QStringLiteral("pacman"), {QStringLiteral("--dbpath"), checkDbPath, QStringLiteral("--logfile"), QStringLiteral("/dev/null"), QStringLiteral("-Sy")});
 
     if (!process.waitForStarted(5000)) {
         qWarning() << "Failed to start pacman -Sy:" << process.errorString();
@@ -239,12 +259,6 @@ bool SystemMonitor::syncPacmanDb() {
     }
 
     if (process.exitCode() != 0) {
-        QString errorOutput = QString::fromUtf8(process.readAllStandardError());
-        if (errorOutput.contains(QStringLiteral("could not lock database")) ||
-            errorOutput.contains(QStringLiteral("unable to lock database"))) {
-            scheduleRefreshRetry(true);
-            return false;
-        }
         qWarning() << "pacman -Sy exited with code:" << process.exitCode();
         return false;
     }
@@ -253,10 +267,10 @@ bool SystemMonitor::syncPacmanDb() {
     return true;
 }
 
-QStringList SystemMonitor::runPacmanQuery(bool syncDb) {
+QStringList SystemMonitor::runPacmanQuery() {
     qWarning() << "Starting pacman query: pacman -Qu";
     QProcess process;
-    process.start(QStringLiteral("pacman"), QStringList() << QStringLiteral("-Qu"));
+    process.start(QStringLiteral("pacman"), {QStringLiteral("--dbpath"), checkDbPath, QStringLiteral("-Qu")});
 
     if (!process.waitForStarted(5000)) {
         qWarning() << "Failed to start pacman process:" << process.errorString();
@@ -275,12 +289,6 @@ QStringList SystemMonitor::runPacmanQuery(bool syncDb) {
 
     int exitCode = process.exitCode();
     if (exitCode != 0 && exitCode != 1) {
-        QString errorOutput = QString::fromUtf8(process.readAllStandardError());
-        if (errorOutput.contains(QStringLiteral("could not lock database")) ||
-            errorOutput.contains(QStringLiteral("unable to lock database"))) {
-            scheduleRefreshRetry(syncDb);
-            return QStringList();
-        }
         qWarning() << "pacman -Qu exited with code:" << exitCode;
         return QStringList();
     }
