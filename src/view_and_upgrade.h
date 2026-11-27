@@ -33,7 +33,7 @@ private Q_SLOTS:
     void onTreeItemChanged(QTreeWidgetItem* item, int column);
 
 private:
-    bool launchInTerminal(const QString& command, const QStringList& args, QProcess** monitorProcess = nullptr);
+    bool launchInTerminal(const QString& command, const QStringList& args);
     void loadState();
     void applyState(const QString& payload);
     void setRefreshing(bool refreshing);
@@ -52,6 +52,5 @@ private:
     QPushButton* buttonClose;
 
     QDBusInterface* iface;
-    QTimer* refreshTimer = nullptr;
     bool suppressItemChanged = false;
 };

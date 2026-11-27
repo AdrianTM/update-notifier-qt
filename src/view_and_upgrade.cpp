@@ -67,9 +67,6 @@ ViewAndUpgrade::~ViewAndUpgrade() {
     if (iface && iface->isValid()) {
         iface->call(QStringLiteral("SetRefreshPaused"), false);
     }
-    if (refreshTimer) {
-        refreshTimer->stop();
-    }
 }
 
 void ViewAndUpgrade::closeEvent(QCloseEvent* event) {
@@ -258,7 +255,7 @@ void ViewAndUpgrade::setRefreshing(bool refreshing) {
 
 
 
-bool ViewAndUpgrade::launchInTerminal(const QString& command, const QStringList& args, QProcess** monitorProcess) {
+bool ViewAndUpgrade::launchInTerminal(const QString& command, const QStringList& args) {
     // List of common terminal emulators to try, in order of preference
     const QStringList terminals = {
         QStringLiteral("konsole"),      // KDE
@@ -275,9 +272,9 @@ bool ViewAndUpgrade::launchInTerminal(const QString& command, const QStringList&
     // Add completion message and wait for user to press Enter
     // This ensures the terminal stays open after the command completes
     static const QString completionMessage =
-        QStringLiteral("; echo ''; echo '===================='; echo 'Update completed!'; "
+        QStringLiteral("; busctl --system --expect-reply=no call %1 %2 %1 Refresh; echo ''; echo '===================='; echo 'Update completed!'; "
                        "echo 'Press Enter to close this window...'; echo '===================='; "
-                       "read -r; exit");
+                       "read -r; exit").arg(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH);
 
     QStringList fullParts;
     fullParts.reserve(args.size() + 1);
@@ -318,33 +315,7 @@ bool ViewAndUpgrade::launchInTerminal(const QString& command, const QStringList&
                 terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
             }
 
-            bool success;
-            if (monitorProcess) {
-                // Create a monitoring process
-                *monitorProcess = new QProcess(this);
-                connect(*monitorProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                        this, [this](int exitCode, QProcess::ExitStatus exitStatus) {
-                            Q_UNUSED(exitCode)
-                            Q_UNUSED(exitStatus)
-                            // Auto-refresh after terminal closes
-                            if (!refreshTimer) {
-                                refreshTimer = new QTimer(this);
-                                refreshTimer->setSingleShot(true);
-                                connect(refreshTimer, &QTimer::timeout, this, &ViewAndUpgrade::refresh);
-                            }
-                            refreshTimer->start(2000);
-                        });
-                (*monitorProcess)->start(terminal, terminalArgs);
-                success = (*monitorProcess)->waitForStarted(2000);
-                if (!success) {
-                    delete *monitorProcess;
-                    *monitorProcess = nullptr;
-                }
-            } else {
-                success = QProcess::startDetached(terminal, terminalArgs);
-            }
-
-            if (success) {
+            if (QProcess::startDetached(terminal, terminalArgs)) {
                 return true;
             }
         }
@@ -399,11 +370,10 @@ void ViewAndUpgrade::upgrade() {
     }
 
     // Launch upgrade in terminal
-    QProcess* terminalProcess = nullptr;
     if (iface && iface->isValid()) {
         iface->call(QStringLiteral("DelayRefresh"), 120);
     }
-    bool terminalLaunched = launchInTerminal(command, args, &terminalProcess);
+    bool terminalLaunched = launchInTerminal(command, args);
     if (!terminalLaunched) {
         QMessageBox::warning(this, QStringLiteral("Terminal Not Found"),
                             QStringLiteral("Could not find a suitable terminal emulator to run the update.\n\n"
