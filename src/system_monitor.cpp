@@ -8,6 +8,12 @@
 #include <QStandardPaths>
 
 namespace {
+void useStableQueryLocale(QProcess &process) {
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    process.setProcessEnvironment(env);
+}
+
 const QString checkDbPath = STATE_DIR_PATH + QStringLiteral("/check-db");
 }
 
@@ -145,15 +151,15 @@ void SystemMonitor::refresh(bool manual) {
     const auto repoLines = syncPacmanDb() ? runPacmanQuery() : std::nullopt;
     const auto aurLines = aurEnabled ? runAurQuery(aurHelper) : std::optional<QStringList>(QStringList{});
 
-    auto previousLines = [&previous](const QString &key) {
+    auto previousLines = [&previous](const QString &key, const QString &heldKey) {
         QStringList lines;
-        for (const auto &entry : previous[key].toArray()) {
+        for (const auto &entry : previous[key].toArray() + previous[heldKey].toArray()) {
             lines.append(entry.toString());
         }
         return lines;
     };
-    QJsonObject newState = buildState(repoLines ? *repoLines : previousLines(QStringLiteral("packages")),
-                                      aurLines ? *aurLines : previousLines(QStringLiteral("aur_packages")),
+    QJsonObject newState = buildState(repoLines ? *repoLines : previousLines(QStringLiteral("packages"), QStringLiteral("held_packages")),
+                                      aurLines ? *aurLines : previousLines(QStringLiteral("aur_packages"), QStringLiteral("aur_held_packages")),
                                       aurEnabled, aurHelper);
     QJsonArray errors;
     if (!repoLines) {
@@ -268,6 +274,7 @@ bool SystemMonitor::syncPacmanDb() {
 std::optional<QStringList> SystemMonitor::runPacmanQuery() {
     qWarning() << "Starting pacman query: pacman -Qu";
     QProcess process;
+    useStableQueryLocale(process);
     process.start(QStringLiteral("pacman"), {QStringLiteral("--dbpath"), checkDbPath, QStringLiteral("-Qu")});
 
     if (!process.waitForStarted(5000)) {
@@ -348,6 +355,7 @@ std::optional<QStringList> SystemMonitor::runAurQuery(QString& aurHelper) {
     qWarning() << "Starting AUR query with helper:" << aurHelperPath << "command:" << aurHelperPath << "-Qua";
 
     QProcess process;
+    useStableQueryLocale(process);
     process.start(aurHelperPath, QStringList() << QStringLiteral("-Qua"));
 
     if (!process.waitForStarted(5000)) {
@@ -395,18 +403,27 @@ QJsonObject SystemMonitor::buildState(const QStringList& repoLines, const QStrin
     
     // Update with query results
     newState[QStringLiteral("checked_at")] = now;
-    newState[QStringLiteral("packages")] = QJsonArray::fromStringList(repoLines);
-    newState[QStringLiteral("aur_packages")] = QJsonArray::fromStringList(aurLines);
-
+    auto classify = [&newState](const QStringList &lines, const QString &key, const QString &heldKey) {
+        QJsonArray upgrades;
+        QJsonArray held;
+        for (const QString &line : lines) {
+            if (line.endsWith(QStringLiteral(" [ignored]"))) {
+                held.append(line);
+            } else {
+                upgrades.append(line);
+            }
+        }
+        newState[key] = upgrades;
+        newState[heldKey] = held;
+        return upgrades.size();
+    };
+    const auto repoCount = classify(repoLines, QStringLiteral("packages"), QStringLiteral("held_packages"));
+    const auto aurCount = classify(aurLines, QStringLiteral("aur_packages"), QStringLiteral("aur_held_packages"));
     QJsonObject counts = newState[QStringLiteral("counts")].toObject();
-    counts[QStringLiteral("upgrade")] = repoLines.size();
-    counts[QStringLiteral("aur_upgrade")] = aurLines.size();
-    counts[QStringLiteral("total_upgrade")] = repoLines.size() + aurLines.size();
-
-    // Note: Held packages count removed - pacman -Qu already excludes ignored packages
-    // Note: Replaced packages count removed - rarely used and expensive to calculate
-    counts[QStringLiteral("remove")] = 0;
-    counts[QStringLiteral("held")] = 0;
+    counts[QStringLiteral("upgrade")] = repoCount;
+    counts[QStringLiteral("aur_upgrade")] = aurCount;
+    counts[QStringLiteral("total_upgrade")] = repoCount + aurCount;
+    counts[QStringLiteral("held")] = repoLines.size() + aurLines.size() - repoCount - aurCount;
 
     newState[QStringLiteral("counts")] = counts;
     newState[QStringLiteral("status")] = QStringLiteral("ok");
