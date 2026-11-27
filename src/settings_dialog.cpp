@@ -284,27 +284,26 @@ void SettingsDialog::save() {
        service->Set(QStringLiteral("Settings/auto_hide"),
                   autoHide->isChecked() ? QStringLiteral("true")
                                         : QStringLiteral("false"));
-       service->Set(QStringLiteral("Settings/check_interval"),
+       auto applyMonitorSetting = [&](const QString &key, const QString &value) {
+           const QString error = service->applySetting(key, value);
+           if (!error.isEmpty()) {
+               dbusSuccess = false;
+               errorMsg = QStringLiteral("Could not apply system monitor settings.\n%1").arg(error);
+           }
+       };
+       applyMonitorSetting(QStringLiteral("Settings/check_interval"),
                   QString::number(intervalSeconds));
        service->Set(QStringLiteral("Settings/package_manager"),
                   packageManager->text().trimmed());
-       service->Set(QStringLiteral("Settings/aur_enabled"),
+       applyMonitorSetting(QStringLiteral("Settings/aur_enabled"),
                   aurEnabled->isChecked() ? QStringLiteral("true")
                                          : QStringLiteral("false"));
        if (aurEnabled->isChecked()) {
-           service->Set(QStringLiteral("Settings/aur_helper"),
+           applyMonitorSetting(QStringLiteral("Settings/aur_helper"),
                        aurHelper->currentData().toString());
        }
 
-       // Check if system monitor is running to apply AUR settings
-       QDBusInterface systemMonitor(SYSTEM_DBUS_SERVICE,
-                                    SYSTEM_DBUS_PATH,
-                                    SYSTEM_DBUS_INTERFACE,
-                                    QDBusConnection::systemBus());
-       if (!systemMonitor.isValid()) {
-           dbusSuccess = false;
-           errorMsg = QStringLiteral("System monitor is not running. AUR settings will be applied when you refresh updates.\n\nTip: The monitor starts automatically when checking for updates.");
-       }
+
    }
 
    // Show warning if D-Bus communication failed

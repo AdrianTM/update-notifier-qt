@@ -37,6 +37,11 @@ QString SettingsService::Get(const QString &key) {
 }
 
 void SettingsService::Set(const QString &key, const QString &value) {
+  applySetting(key, value);
+}
+
+QString SettingsService::applySetting(const QString &key, const QString &value) {
+  QString error;
   settings->setValue(key, value);
   settings->sync();
 
@@ -52,13 +57,16 @@ void SettingsService::Set(const QString &key, const QString &value) {
         bool ok = false;
         int seconds = value.toInt(&ok);
         if (ok) {
-          systemMonitor.call(QStringLiteral("SetCheckInterval"), seconds);
+          error = systemMonitor.call(QStringLiteral("SetCheckInterval"), seconds).errorMessage();
         }
       } else {
-        systemMonitor.call(QStringLiteral("UpdateAurSetting"), key, value);
+        error = systemMonitor.call(QStringLiteral("UpdateAurSetting"), key, value).errorMessage();
       }
+    } else {
+      error = systemMonitor.lastError().message();
     }
   }
 
   emit settingsChanged(key, value);
+  return error;
 }

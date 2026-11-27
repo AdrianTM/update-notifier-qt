@@ -25,6 +25,7 @@ Qt6-based system tray update notifier for Arch Linux, modeled after the MX Updat
 - `pacman -Qu` checks for updates against a separately synchronized copy of the repository databases.
 - Official repository updates run a full system upgrade with `sudo pacman -Syu`. AUR updates can be selected individually.
 - QSettings key namespace: `MX-Linux/update-notifier-qt`.
+- All users can query and refresh the monitor. Changing the machine-wide interval, pause, or AUR configuration requires root or membership in the Arch administrator group (`wheel`).
 - The system monitor runs continuously (no idle timeout).
 
 ## Arch Packaging

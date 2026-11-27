@@ -13,6 +13,7 @@ class SettingsService : public QObject {
 public:
     explicit SettingsService(SettingsDialog* dialog = nullptr);
     void initializeSystemMonitor();
+    QString applySetting(const QString& key, const QString& value);
 
 public Q_SLOTS:
     QString Get(const QString& key);
