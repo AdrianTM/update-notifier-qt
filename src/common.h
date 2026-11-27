@@ -55,7 +55,7 @@ QString getDesktopFileName(const QString &executable);
 QVariant readSetting(const QString &key,
                      const QVariant &defaultValue = QVariant());
 bool readBoolSetting(const QString &key, bool defaultValue);
-void ensureNotRoot();
+bool ensureNotRoot();
 void writeSetting(const QString &key, const QVariant &value);
 void writeState(const QJsonObject &state,
                 const QString &path = STATE_FILE_PATH);

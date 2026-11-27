@@ -5,12 +5,13 @@
 #include <QJsonArray>
 #include <QProcess>
 
-void ensureNotRoot() {
+bool ensureNotRoot() {
   if (geteuid() == 0) {
     qCritical() << QStringLiteral(
         "This application must run in a user session, not as root.");
-    QCoreApplication::exit(1);
+    return false;
   }
+  return true;
 }
 
 

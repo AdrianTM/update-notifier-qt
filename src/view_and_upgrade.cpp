@@ -57,7 +57,6 @@ ViewAndUpgrade::ViewAndUpgrade(QWidget* parent)
     setWindowIcon(QIcon(::iconPath(theme, QStringLiteral("updates-available.svg"))));
     resize(680, 420);
 
-    ensureNotRoot();
     buildUi();
     setupDBus();
     countsLabel->setText(QStringLiteral("Loading updates..."));

@@ -15,6 +15,10 @@ int main(int argc, char *argv[]) {
         return EXIT_SUCCESS;
     }
 
+    if (!ensureNotRoot()) {
+        return EXIT_FAILURE;
+    }
+
     if (qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
         && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
         qWarning("update-notifier-systray: no display available (DISPLAY and WAYLAND_DISPLAY are both unset); "
@@ -24,8 +28,6 @@ int main(int argc, char *argv[]) {
 
     QApplication app(argc, argv);
     parser.process(app);
-
-    ensureNotRoot();
 
     if (parser.isSet(QStringLiteral("autostart"))) {
         bool enabled = readBoolSetting(QStringLiteral("Settings/start_at_login"), true);

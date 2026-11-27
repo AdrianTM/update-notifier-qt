@@ -6,14 +6,16 @@
 #include "common.h"
 
 int main(int argc, char *argv[]) {
+    if (!ensureNotRoot()) {
+        return EXIT_FAILURE;
+    }
+
     if (qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
         && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
         qWarning("update-notifier-view-and-upgrade: no display available (DISPLAY and WAYLAND_DISPLAY are both unset); "
                 "a graphical session is required to run this program.");
         return EXIT_FAILURE;
     }
-
-    ensureNotRoot();
 
     QApplication app(argc, argv);
 
