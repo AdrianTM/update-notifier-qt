@@ -12,6 +12,13 @@ SettingsService::SettingsService(SettingsDialog *dialog)
 }
 
 void SettingsService::initializeSystemMonitor() {
+  const QString intervalKey = QStringLiteral("Settings/check_interval");
+  if (settings->contains(intervalKey)) {
+    auto request = QDBusMessage::createMethodCall(SYSTEM_DBUS_SERVICE, SYSTEM_DBUS_PATH,
+        SYSTEM_DBUS_INTERFACE, QStringLiteral("SetCheckInterval"));
+    request << settings->value(intervalKey).toInt();
+    QDBusConnection::systemBus().call(request, QDBus::NoBlock);
+  }
   // Read current AUR settings and sync them to the system monitor
   bool aurEnabled = settings->value(QStringLiteral("Settings/aur_enabled"), false).toBool();
   QString aurHelper = settings->value(QStringLiteral("Settings/aur_helper"), QStringLiteral("")).toString();

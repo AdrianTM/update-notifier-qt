@@ -99,6 +99,7 @@ void SystemMonitor::DelayRefresh(int seconds) {
 
 void SystemMonitor::SetCheckInterval(int seconds) {
     checkInterval = qMax(60, seconds);
+    writeSetting(QStringLiteral("Settings/check_interval"), checkInterval);
     checkTimer->start(checkInterval * 1000);
     refreshDelayed = false;
 }
