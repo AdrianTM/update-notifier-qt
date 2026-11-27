@@ -318,30 +318,13 @@ bool ViewAndUpgrade::launchInTerminal(const QString& command, const QStringList&
         // Check if terminal is available
         if (!QStandardPaths::findExecutable(terminal).isEmpty()) {
             // Terminal is available, try to launch it
-            QStringList terminalArgs;
-
-            if (terminal == QStringLiteral("konsole")) {
-                terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
-            } else if (terminal == QStringLiteral("gnome-terminal")) {
-                terminalArgs << QStringLiteral("--") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
-            } else if (terminal == QStringLiteral("alacritty")) {
-                terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
-            } else if (terminal == QStringLiteral("xfce4-terminal")) {
-                terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
-            } else if (terminal == QStringLiteral("mate-terminal")) {
-                terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
-            } else if (terminal == QStringLiteral("lxterminal")) {
-                terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
-            } else if (terminal == QStringLiteral("xterm")) {
-                terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
-            } else if (terminal == QStringLiteral("urxvt")) {
-                terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
-            } else if (terminal == QStringLiteral("st")) {
-                terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
-            } else {
-                // Generic fallback
-                terminalArgs << QStringLiteral("-e") << QStringLiteral("bash") << QStringLiteral("-c") << fullCommand;
+            QString executeOption = QStringLiteral("-e");
+            if (terminal == QStringLiteral("gnome-terminal")) {
+                executeOption = QStringLiteral("--");
+            } else if (terminal == QStringLiteral("xfce4-terminal") || terminal == QStringLiteral("mate-terminal")) {
+                executeOption = QStringLiteral("-x");
             }
+            const QStringList terminalArgs{executeOption, QStringLiteral("bash"), QStringLiteral("-c"), fullCommand};
 
             if (QProcess::startDetached(terminal, terminalArgs)) {
                 return true;
