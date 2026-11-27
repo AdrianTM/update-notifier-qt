@@ -146,21 +146,11 @@ fi
 # Create build directory
 mkdir -p "$BUILD_DIR"
 
-# Configure CMake with Ninja (only if needed)
-if [ ! -f "$BUILD_DIR/build.ninja" ] || [ CMakeLists.txt -nt "$BUILD_DIR/build.ninja" ]; then
-    echo "Configuring CMake with Ninja generator..."
-    CMAKE_ARGS=(
-        -G Ninja
-        -B "$BUILD_DIR"
-        -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
-        -DCMAKE_INSTALL_PREFIX=/usr
-        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-    )
-
-    cmake "${CMAKE_ARGS[@]}"
-else
-    echo "Build configuration is up to date, skipping CMake configuration."
-fi
+# Reuse the Ninja build tree and apply the requested configuration.
+cmake -S . -B "$BUILD_DIR" -G Ninja \
+    -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 # Build the project
 echo "Building project with Ninja..."
