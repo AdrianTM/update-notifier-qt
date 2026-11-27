@@ -5,13 +5,15 @@
 #include <QTimer>
 #include <QJsonObject>
 #include <QDBusConnection>
+#include <QDBusContext>
+#include <QDBusServiceWatcher>
 #include <QProcess>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QAtomicInteger>
 #include <QStringList>
 
-class SystemMonitor : public QObject {
+class SystemMonitor : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.mxlinux.UpdateNotifierSystemMonitor")
 
@@ -50,7 +52,7 @@ private:
     qint64 lastSummaryChange;  // Track when summary was last modified
     QTimer* checkTimer;
     int checkInterval;
-    bool refreshPaused = false;
+    QDBusServiceWatcher pauseOwners;
     bool refreshDelayed = false;
     QAtomicInteger<bool> refreshRetryScheduled;
     QAtomicInteger<bool> refreshRetryManual;

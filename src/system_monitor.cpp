@@ -1,6 +1,7 @@
 #include "system_monitor.h"
 #include "common.h"
 #include <QDebug>
+#include <QDBusMessage>
 #include <QJsonArray>
 #include <QDateTime>
 #include <QStringTokenizer>
@@ -29,6 +30,11 @@ SystemMonitor::SystemMonitor(bool requireChecksum)
     , refreshRetryScheduled(false)
     , refreshRetryManual(false)
 {
+    pauseOwners.setConnection(QDBusConnection::systemBus());
+    pauseOwners.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
+    connect(&pauseOwners, &QDBusServiceWatcher::serviceUnregistered, this,
+            [this](const QString &owner) { pauseOwners.removeWatchedService(owner); });
+
     // Ensure state file exists on startup
     {
         QMutexLocker locker(&stateMutex);
@@ -98,7 +104,15 @@ void SystemMonitor::SetCheckInterval(int seconds) {
 }
 
 void SystemMonitor::SetRefreshPaused(bool paused) {
-    refreshPaused = paused;
+    if (!calledFromDBus()) {
+        return;
+    }
+    const QString owner = message().service();
+    if (paused) {
+        pauseOwners.addWatchedService(owner);
+    } else {
+        pauseOwners.removeWatchedService(owner);
+    }
 }
 
 void SystemMonitor::UpdateAurSetting(const QString& key, const QString& value) {
@@ -137,7 +151,7 @@ void SystemMonitor::refresh() {
 }
 
 void SystemMonitor::refresh(bool manual) {
-    if (refreshPaused && !manual) {
+    if (!manual && !pauseOwners.watchedServices().isEmpty()) {
         return;
     }
     if (isPacmanLocked()) {
