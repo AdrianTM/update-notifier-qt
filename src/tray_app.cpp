@@ -5,6 +5,7 @@
 #include "settings_service.h"
 #include "tray_service.h"
 #include <QDBusConnection>
+#include <QDBusServiceWatcher>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDebug>
@@ -149,14 +150,10 @@ void TrayApp::setupDBus() {
       SYSTEM_DBUS_INTERFACE, QStringLiteral("refreshFailed"), this, SLOT(onRefreshFailed(QString)));
 
   // Monitor system monitor service restarts to re-sync settings
-  QDBusConnection::systemBus().connect(
-      QStringLiteral("org.freedesktop.DBus"),
-      QStringLiteral("/org/freedesktop/DBus"),
-      QStringLiteral("org.freedesktop.DBus"),
-      QStringLiteral("NameOwnerChanged"),
-      QStringLiteral("org.mxlinux.UpdateNotifierSystemMonitor"),
-      this,
-      SLOT(onSystemMonitorServiceChanged(QString, QString, QString)));
+  auto *watcher = new QDBusServiceWatcher(SYSTEM_DBUS_SERVICE, QDBusConnection::systemBus(),
+      QDBusServiceWatcher::WatchForOwnerChange, this);
+  connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged,
+          this, &TrayApp::onSystemMonitorServiceChanged);
 
   // Keep polling as fallback (every 15 minutes) in case signals are missed
   connect(pollTimer, &QTimer::timeout, this, &TrayApp::pollState);
