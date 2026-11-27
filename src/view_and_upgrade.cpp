@@ -383,7 +383,7 @@ void ViewAndUpgrade::upgrade() {
 
     // Launch upgrade in terminal
     if (iface && iface->isValid()) {
-        iface->call(QStringLiteral("DelayRefresh"), 120);
+        iface->asyncCall(QStringLiteral("DelayRefresh"), 120);
     }
     bool terminalLaunched = launchInTerminal(command, args);
     if (!terminalLaunched) {
