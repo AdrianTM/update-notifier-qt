@@ -54,6 +54,7 @@ private:
     qint64 lastSummaryChange;  // Track when summary was last modified
     QTimer* checkTimer;
     int checkInterval;
+    bool initialCheckPending = true;
     QDBusServiceWatcher pauseOwners;
     QDeadlineTimer checkDeadline;
     void scheduleCheck(int seconds);

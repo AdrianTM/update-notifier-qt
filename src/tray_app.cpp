@@ -49,7 +49,6 @@ TrayApp::TrayApp(QApplication *app)
        settingsService->initializeSystemMonitor();
    }
    pollState();
-   refresh();
    updateUI();
 
   qDebug() << "TrayApp initialization complete";
@@ -532,7 +531,6 @@ void TrayApp::onSystemMonitorServiceChanged(const QString &name, const QString &
       // Re-sync settings to the restarted service
       settingsService->initializeSystemMonitor();
     }
-    // Refresh the UI to get the latest state
-    refresh();
+    pollState();
   }
 }

@@ -96,13 +96,15 @@ SystemMonitor::SystemMonitor(bool requireChecksum)
     checkTimer->setSingleShot(true);
     connect(checkTimer, &QTimer::timeout, this, [this] {
         if (checkDeadline.hasExpired()) {
+            initialCheckPending = false;
             scheduleCheck(checkInterval);
             refresh();
         } else {
             armCheckTimer();
         }
     });
-    scheduleCheck(checkInterval);
+    // Give connecting sessions time to restore settings before the first check.
+    scheduleCheck(5);
 }
 
 void SystemMonitor::scheduleCheck(int seconds) {
@@ -167,7 +169,9 @@ void SystemMonitor::DelayRefresh(int seconds) {
 void SystemMonitor::SetCheckInterval(int seconds) {
     checkInterval = qBound(60, seconds, MAX_CHECK_INTERVAL);
     writeSetting(QStringLiteral("Settings/check_interval"), checkInterval);
-    scheduleCheck(checkInterval);
+    if (!initialCheckPending) {
+        scheduleCheck(checkInterval);
+    }
 }
 
 void SystemMonitor::SetRefreshPaused(bool paused) {
@@ -230,6 +234,11 @@ void SystemMonitor::refresh(bool manual) {
     if (!liveDb.isEmpty() && QFile::exists(QDir(liveDb).filePath(QStringLiteral("db.lck")))) {
         scheduleRefreshRetry(manual);
         return;
+    }
+    if (initialCheckPending) {
+        // An explicit refresh can satisfy the startup check before its timer fires.
+        initialCheckPending = false;
+        scheduleCheck(checkInterval);
     }
     refreshRetryScheduled.storeRelease(false);
     const QJsonObject previous = readMonitorState();
