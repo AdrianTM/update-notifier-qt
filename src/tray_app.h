@@ -73,6 +73,7 @@ private:
   SettingsDialog *settingsDialog;
   HistoryDialog *historyDialog;
 
+  QString checkErrors;
   int upgradesCount;
   int repoCount;
   int aurCount;

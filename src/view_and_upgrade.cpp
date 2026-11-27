@@ -199,7 +199,8 @@ void ViewAndUpgrade::applyState(const QString& payload) {
         .arg(totalCount)
         .arg(counts[QStringLiteral("remove")].toInt())
         .arg(counts[QStringLiteral("held")].toInt());
-    countsLabel->setText(countsText);
+    const QString errors = checkErrorText(state);
+    countsLabel->setText(errors.isEmpty() ? countsText : errors + QStringLiteral(". ") + countsText);
 
     treeWidget->clear();
 

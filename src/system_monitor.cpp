@@ -64,6 +64,7 @@ QString SystemMonitor::GetStateSummary() {
     QJsonObject state = readState();
     QJsonObject summary;
     summary[QStringLiteral("counts")] = state[QStringLiteral("counts")];
+    summary[QStringLiteral("errors")] = state[QStringLiteral("errors")];
     summary[QStringLiteral("status")] = state[QStringLiteral("status")];
     summary[QStringLiteral("checked_at")] = state[QStringLiteral("checked_at")];
 
@@ -138,38 +139,34 @@ void SystemMonitor::refresh(bool manual) {
         return;
     }
     refreshRetryScheduled.storeRelease(false);
-    QStringList repoLines = syncPacmanDb() ? runPacmanQuery() : QStringList();
-    QStringList aurLines;
+    const QJsonObject previous = readState();
+    const bool aurEnabled = previous[QStringLiteral("aur_enabled")].toBool();
+    QString aurHelper = previous[QStringLiteral("aur_helper")].toString();
+    const auto repoLines = syncPacmanDb() ? runPacmanQuery() : std::nullopt;
+    const auto aurLines = aurEnabled ? runAurQuery(aurHelper) : std::optional<QStringList>(QStringList{});
 
-    // Read AUR settings from state file (protected by mutex) - read once and cache
-    bool aurEnabled;
-    QJsonValue aurEnabledValue;
-    QJsonValue aurHelperValue;
-    {
-        QMutexLocker locker(&stateMutex);
-        QJsonObject currentState = readState();
-        aurEnabledValue = currentState[QStringLiteral("aur_enabled")];
-        aurHelperValue = currentState[QStringLiteral("aur_helper")];
-        aurEnabled = aurEnabledValue.toBool(false);
-    }
-
-    QString aurHelper = aurHelperValue.toString();
-    if (aurEnabled) {
-        aurLines = runAurQuery(aurHelper);
-        // If helper was auto-detected, save it back to state
-        if (aurHelper != aurHelperValue.toString()) {
-            QMutexLocker locker(&stateMutex);
-            QJsonObject currentState = readState();
-            currentState[QStringLiteral("aur_helper")] = aurHelper;
-            writeState(currentState);
-            cachedStateJson.clear();
-            lastStateChange = 0;
-            cachedSummaryJson.clear();
-            lastSummaryChange = 0;
+    auto previousLines = [&previous](const QString &key) {
+        QStringList lines;
+        for (const auto &entry : previous[key].toArray()) {
+            lines.append(entry.toString());
         }
+        return lines;
+    };
+    QJsonObject newState = buildState(repoLines ? *repoLines : previousLines(QStringLiteral("packages")),
+                                      aurLines ? *aurLines : previousLines(QStringLiteral("aur_packages")),
+                                      aurEnabled, aurHelper);
+    QJsonArray errors;
+    if (!repoLines) {
+        errors.append(QStringLiteral("Repository check failed"));
     }
-
-    QJsonObject newState = buildState(repoLines, aurLines, aurEnabled, aurHelper);
+    if (!aurLines) {
+        errors.append(QStringLiteral("AUR check failed"));
+    }
+    if (!errors.isEmpty()) {
+        newState[QStringLiteral("errors")] = errors;
+        newState[QStringLiteral("status")] = QStringLiteral("error");
+        newState[QStringLiteral("checked_at")] = previous[QStringLiteral("checked_at")];
+    }
 
     //  Write the new state (AUR settings already included from buildState)
     {
@@ -188,6 +185,7 @@ void SystemMonitor::refresh(bool manual) {
 
     QJsonObject summary;
     summary[QStringLiteral("counts")] = newState[QStringLiteral("counts")];
+    summary[QStringLiteral("errors")] = newState[QStringLiteral("errors")];
     summary[QStringLiteral("status")] = newState[QStringLiteral("status")];
     summary[QStringLiteral("checked_at")] = newState[QStringLiteral("checked_at")];
     QJsonDocument summaryDoc(summary);
@@ -258,7 +256,7 @@ bool SystemMonitor::syncPacmanDb() {
         return false;
     }
 
-    if (process.exitCode() != 0) {
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
         qWarning() << "pacman -Sy exited with code:" << process.exitCode();
         return false;
     }
@@ -267,14 +265,14 @@ bool SystemMonitor::syncPacmanDb() {
     return true;
 }
 
-QStringList SystemMonitor::runPacmanQuery() {
+std::optional<QStringList> SystemMonitor::runPacmanQuery() {
     qWarning() << "Starting pacman query: pacman -Qu";
     QProcess process;
     process.start(QStringLiteral("pacman"), {QStringLiteral("--dbpath"), checkDbPath, QStringLiteral("-Qu")});
 
     if (!process.waitForStarted(5000)) {
         qWarning() << "Failed to start pacman process:" << process.errorString();
-        return QStringList();
+        return std::nullopt;
     }
 
     if (!process.waitForFinished(30000)) { // 30 second timeout
@@ -284,13 +282,14 @@ QStringList SystemMonitor::runPacmanQuery() {
             qWarning() << "pacman process error:" << process.errorString();
         }
         process.kill();
-        return QStringList();
+        return std::nullopt;
     }
 
     int exitCode = process.exitCode();
-    if (exitCode != 0 && exitCode != 1) {
+    if (process.exitStatus() != QProcess::NormalExit ||
+        (exitCode != 0 && (exitCode != 1 || !process.readAllStandardError().trimmed().isEmpty()))) {
         qWarning() << "pacman -Qu exited with code:" << exitCode;
-        return QStringList();
+        return std::nullopt;
     }
 
     QString output = QString::fromUtf8(process.readAllStandardOutput());
@@ -307,14 +306,14 @@ QStringList SystemMonitor::runPacmanQuery() {
     return lines;
 }
 
-QStringList SystemMonitor::runAurQuery(QString& aurHelper) {
+std::optional<QStringList> SystemMonitor::runAurQuery(QString& aurHelper) {
     // aurHelper is passed by reference and may be updated if auto-detected
 
     if (aurHelper.isEmpty()) {
         aurHelper = detectAurHelper();
         if (aurHelper.isEmpty()) {
             qWarning() << "No AUR helper available for AUR updates";
-            return QStringList(); // No AUR helper available
+            return std::nullopt; // No AUR helper available
         }
         // Caller will save the detected helper back to state
     } else {
@@ -326,7 +325,7 @@ QStringList SystemMonitor::runAurQuery(QString& aurHelper) {
             QString newHelper = detectAurHelper();
             if (newHelper.isEmpty()) {
                 qWarning() << "No AUR helper available for AUR updates";
-                return QStringList();
+                return std::nullopt;
             }
             aurHelper = newHelper;
             // Caller will save the detected helper back to state
@@ -338,12 +337,12 @@ QStringList SystemMonitor::runAurQuery(QString& aurHelper) {
     // This is the last line of defense if the state file is ever poisoned.
     if (!isAllowedAurHelper(aurHelper)) {
         qWarning() << "Refusing to run non-allowlisted AUR helper:" << aurHelper;
-        return QStringList();
+        return std::nullopt;
     }
     const QString aurHelperPath = QStandardPaths::findExecutable(aurHelper);
     if (aurHelperPath.isEmpty()) {
         qWarning() << "AUR helper not found on PATH:" << aurHelper;
-        return QStringList();
+        return std::nullopt;
     }
 
     qWarning() << "Starting AUR query with helper:" << aurHelperPath << "command:" << aurHelperPath << "-Qua";
@@ -353,7 +352,7 @@ QStringList SystemMonitor::runAurQuery(QString& aurHelper) {
 
     if (!process.waitForStarted(5000)) {
         qWarning() << "Failed to start AUR helper process:" << process.errorString();
-        return QStringList();
+        return std::nullopt;
     }
 
     if (!process.waitForFinished(60000)) { // 60 second timeout (AUR queries can be slower)
@@ -363,13 +362,14 @@ QStringList SystemMonitor::runAurQuery(QString& aurHelper) {
             qWarning() << aurHelper << "process error:" << process.errorString();
         }
         process.kill();
-        return QStringList();
+        return std::nullopt;
     }
 
     int exitCode = process.exitCode();
-    if (exitCode != 0 && exitCode != 1) {
+    if (process.exitStatus() != QProcess::NormalExit ||
+        (exitCode != 0 && (exitCode != 1 || !process.readAllStandardError().trimmed().isEmpty()))) {
         qWarning() << aurHelper << "-Qua exited with code:" << exitCode;
-        return QStringList();
+        return std::nullopt;
     }
 
     QString output = QString::fromUtf8(process.readAllStandardOutput());

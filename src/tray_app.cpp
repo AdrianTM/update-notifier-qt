@@ -264,6 +264,7 @@ void TrayApp::onSummaryChanged(const QString &payload) {
     return;
   }
 
+  checkErrors = checkErrorText(doc.object());
   QJsonObject counts = doc.object()[QStringLiteral("counts")].toObject();
   upgradesCount =
       counts[QStringLiteral("total_upgrade")].toInt(); // Use total including AUR
@@ -288,11 +289,14 @@ void TrayApp::updateUI() {
           .arg(aurCount)
           .arg(removeCount)
           .arg(heldCount);
+  if (!checkErrors.isEmpty()) {
+    tooltip.prepend(checkErrors + QLatin1Char('\n'));
+  }
   tray->setToolTip(tooltip);
 
   bool autohide =
       readBoolSetting(QStringLiteral("Settings/auto_hide"), false);
-  tray->setVisible(!(autohide && !available));
+  tray->setVisible(!(autohide && !available && checkErrors.isEmpty()));
 
   bool notify = readBoolSetting(QStringLiteral("Settings/notify"), true);
   if (notify && available && !notifiedAvailable) {

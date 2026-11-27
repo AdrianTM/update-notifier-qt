@@ -20,6 +20,14 @@ QSettings &settings() {
   return instance;
 }
 
+QString checkErrorText(const QJsonObject &state) {
+  QStringList errors;
+  for (const auto &error : state[QStringLiteral("errors")].toArray()) {
+    errors.append(error.toString());
+  }
+  return errors.join(QStringLiteral(". "));
+}
+
 QJsonObject defaultState() {
   QJsonObject state;
   state[QStringLiteral("checked_at")] = 0;

@@ -42,6 +42,7 @@ inline constexpr std::array<QLatin1StringView, 2> UPGRADE_MODES = {
     QLatin1StringView("standard"),
     QLatin1StringView("include AUR updates")};
 
+QString checkErrorText(const QJsonObject &state);
 QJsonObject defaultState();
 QJsonObject readState(const QString &path = STATE_FILE_PATH,
                       bool requireChecksum = true);

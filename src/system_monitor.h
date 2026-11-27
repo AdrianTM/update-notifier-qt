@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <QObject>
 #include <QTimer>
 #include <QJsonObject>
@@ -39,8 +40,8 @@ private:
     bool syncPacmanDb();
     bool isPacmanLocked() const;
     QJsonObject buildState(const QStringList& repoLines, const QStringList& aurLines, bool aurEnabled, const QString& aurHelper);
-    QStringList runPacmanQuery();
-    QStringList runAurQuery(QString& aurHelper);
+    std::optional<QStringList> runPacmanQuery();
+    std::optional<QStringList> runAurQuery(QString& aurHelper);
 
     bool requireChecksum;
     QString cachedStateJson; // Cache serialized JSON to avoid repeated serialization
