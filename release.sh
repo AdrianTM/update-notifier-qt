@@ -98,9 +98,9 @@ get_latest_tag() {
     } | sort -u | while read -r tag; do
         local clean_tag=${tag#v}
         if [[ $clean_tag =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-            printf '%s\n' "$tag"
+            printf '%s\t%s\n' "$clean_tag" "$tag"
         fi
-    done | sort -V | tail -n1
+    done | LC_ALL=C sort -k1,1V | tail -n1 | cut -f2
 }
 
 get_tag_annotation() {
