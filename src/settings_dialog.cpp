@@ -96,7 +96,7 @@ void SettingsDialog::buildUi() {
   // Check interval with value and unit
   checkIntervalValue = new QSpinBox(this);
   checkIntervalValue->setMinimum(1);
-  checkIntervalValue->setMaximum(365); // Max for days
+  checkIntervalValue->setMaximum(MAX_CHECK_INTERVAL / 60);
   checkIntervalValue->setToolTip(
       QStringLiteral("How often to check for updates"));
 
@@ -111,13 +111,7 @@ void SettingsDialog::buildUi() {
           QOverload<int>::of(&QComboBox::currentIndexChanged), this,
           [this](int index) {
             int multiplier = checkIntervalUnit->itemData(index).toInt();
-            if (multiplier == 60) {                 // Minutes
-              checkIntervalValue->setMaximum(1440); // 24 hours in minutes
-            } else if (multiplier == 3600) {        // Hours
-              checkIntervalValue->setMaximum(24);   // 24 hours
-            } else if (multiplier == 86400) {       // Days
-              checkIntervalValue->setMaximum(MAX_CHECK_INTERVAL / 86400);
-            }
+            checkIntervalValue->setMaximum(MAX_CHECK_INTERVAL / multiplier);
           });
 
   // Layout for interval controls
@@ -192,10 +186,10 @@ void SettingsDialog::load() {
                             .toInt();
 
   // Convert to appropriate unit and value
-  if (intervalSeconds >= 86400) { // >= 1 day
+  if (intervalSeconds > 0 && intervalSeconds % 86400 == 0) {
     checkIntervalUnit->setCurrentText(QStringLiteral("Days"));
     checkIntervalValue->setValue(intervalSeconds / 86400);
-  } else if (intervalSeconds >= 3600) { // >= 1 hour
+  } else if (intervalSeconds > 0 && intervalSeconds % 3600 == 0) {
     checkIntervalUnit->setCurrentText(QStringLiteral("Hours"));
     checkIntervalValue->setValue(intervalSeconds / 3600);
   } else { // minutes
