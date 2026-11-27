@@ -47,6 +47,7 @@ private:
     std::optional<QStringList> runPacmanQuery();
     std::optional<QStringList> runAurQuery(QString& aurHelper);
 
+    QJsonObject readMonitorState() const;
     bool requireChecksum;
     QString cachedStateJson; // Cache serialized JSON to avoid repeated serialization
     qint64 lastStateChange;  // Track when state was last modified

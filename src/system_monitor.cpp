@@ -39,7 +39,7 @@ SystemMonitor::SystemMonitor(bool requireChecksum)
     // Ensure state file exists on startup
     {
         QMutexLocker locker(&stateMutex);
-        QJsonObject state = readState();
+        QJsonObject state = readMonitorState();
         // If state file doesn't exist or is invalid, write a default one
         // This ensures we have a valid state file for the tray app to update
         if (state[QStringLiteral("checked_at")].toVariant().toLongLong() == 0) {
@@ -69,6 +69,10 @@ void SystemMonitor::armCheckTimer() {
     checkTimer->start(int(qMin<qint64>(checkDeadline.remainingTime(), std::numeric_limits<int>::max())));
 }
 
+QJsonObject SystemMonitor::readMonitorState() const {
+    return readState(STATE_FILE_PATH, requireChecksum);
+}
+
 QString SystemMonitor::GetState() {
     // Return cached JSON if still valid
     qint64 currentTime = QDateTime::currentSecsSinceEpoch();
@@ -77,7 +81,7 @@ QString SystemMonitor::GetState() {
     }
 
     // Read fresh state from file and cache it
-    QJsonObject state = readState();
+    QJsonObject state = readMonitorState();
     QJsonDocument doc(state);
     cachedStateJson = QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
     lastStateChange = currentTime;
@@ -92,7 +96,7 @@ QString SystemMonitor::GetStateSummary() {
         return cachedSummaryJson;
     }
 
-    QJsonObject state = readState();
+    QJsonObject state = readMonitorState();
     QJsonObject summary;
     summary[QStringLiteral("counts")] = state[QStringLiteral("counts")];
     summary[QStringLiteral("errors")] = state[QStringLiteral("errors")];
@@ -136,7 +140,7 @@ void SystemMonitor::UpdateAurSetting(const QString& key, const QString& value) {
     // Read current state, update it, and write back
     QMutexLocker locker(&stateMutex);
 
-    QJsonObject state = readState();
+    QJsonObject state = readMonitorState();
 
     if (key == QStringLiteral("Settings/aur_enabled")) {
         state[QStringLiteral("aur_enabled")] = (value == QStringLiteral("true"));
@@ -181,7 +185,7 @@ void SystemMonitor::refresh(bool manual) {
         return;
     }
     refreshRetryScheduled.storeRelease(false);
-    const QJsonObject previous = readState();
+    const QJsonObject previous = readMonitorState();
     const bool aurEnabled = previous[QStringLiteral("aur_enabled")].toBool();
     QString aurHelper = previous[QStringLiteral("aur_helper")].toString();
     const auto repoLines = syncPacmanDb() ? runPacmanQuery() : std::nullopt;
