@@ -41,8 +41,7 @@ private Q_SLOTS:
 private:
     void refresh(bool manual);
     void scheduleRefreshRetry(bool manual);
-    bool syncPacmanDb();
-    bool isPacmanLocked() const;
+    bool syncPacmanDb(const QString &liveDb);
     QJsonObject buildState(const QStringList& repoLines, const QStringList& aurLines, bool aurEnabled, const QString& aurHelper);
     std::optional<QStringList> runPacmanQuery();
     std::optional<QStringList> runAurQuery(QString& aurHelper);

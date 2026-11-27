@@ -2,6 +2,9 @@
 #include "common.h"
 #include <QDebug>
 #include <limits>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 #include <QDBusMessage>
 #include <QJsonArray>
 #include <QDateTime>
@@ -14,6 +17,17 @@ void useStableQueryLocale(QProcess &process) {
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
     process.setProcessEnvironment(env);
+}
+
+QString pacmanDbPath() {
+    QProcess config;
+    config.start(QStringLiteral("pacman-conf"), {QStringLiteral("DBPath")});
+    if (!config.waitForFinished(5000) || config.exitStatus() != QProcess::NormalExit || config.exitCode() != 0) {
+        qWarning() << "Unable to determine the pacman database path";
+        return {};
+    }
+    const QString path = QString::fromUtf8(config.readAllStandardOutput()).trimmed();
+    return QDir::isAbsolutePath(path) ? QDir::cleanPath(path) : QString();
 }
 
 const QString checkDbPath = STATE_DIR_PATH + QStringLiteral("/check-db");
@@ -180,7 +194,8 @@ void SystemMonitor::refresh(bool manual) {
     if (!manual && !pauseOwners.watchedServices().isEmpty()) {
         return;
     }
-    if (isPacmanLocked()) {
+    const QString liveDb = pacmanDbPath();
+    if (!liveDb.isEmpty() && QFile::exists(QDir(liveDb).filePath(QStringLiteral("db.lck")))) {
         scheduleRefreshRetry(manual);
         return;
     }
@@ -188,7 +203,7 @@ void SystemMonitor::refresh(bool manual) {
     const QJsonObject previous = readMonitorState();
     const bool aurEnabled = previous[QStringLiteral("aur_enabled")].toBool();
     QString aurHelper = previous[QStringLiteral("aur_helper")].toString();
-    const auto repoLines = syncPacmanDb() ? runPacmanQuery() : std::nullopt;
+    const auto repoLines = !liveDb.isEmpty() && syncPacmanDb(liveDb) ? runPacmanQuery() : std::nullopt;
     const auto aurLines = aurEnabled ? runAurQuery(aurHelper) : std::optional<QStringList>(QStringList{});
 
     auto previousLines = [&previous](const QString &key, const QString &heldKey) {
@@ -263,33 +278,42 @@ void SystemMonitor::scheduleRefreshRetry(bool manual) {
     }
 }
 
-bool SystemMonitor::isPacmanLocked() const {
-    return QFile::exists(QStringLiteral("/var/lib/pacman/db.lck"));
-}
-
-bool SystemMonitor::syncPacmanDb() {
-    QProcess config;
-    config.start(QStringLiteral("pacman-conf"), {QStringLiteral("DBPath")});
-    if (!config.waitForFinished(5000) || config.exitStatus() != QProcess::NormalExit || config.exitCode() != 0) {
-        qWarning() << "Unable to determine the pacman database path";
-        return false;
-    }
-    const QString liveDb = QString::fromUtf8(config.readAllStandardOutput()).trimmed();
+bool SystemMonitor::syncPacmanDb(const QString &liveDb) {
     const QString local = QDir(liveDb).filePath(QStringLiteral("local"));
     const QString link = QDir(checkDbPath).filePath(QStringLiteral("local"));
-    if (!QDir::isAbsolutePath(liveDb) || !QFileInfo(local).isDir() || !QDir().mkpath(checkDbPath)) {
+    if (!QFileInfo(local).isDir() || !QDir().mkpath(checkDbPath) ||
+        QFileInfo(checkDbPath).canonicalFilePath() == QFileInfo(liveDb).canonicalFilePath()) {
+        qWarning() << "Cannot use a separate check database for" << liveDb;
         return false;
     }
+    // Keep this lock in pacman as well: a sync can outlive a crashed monitor.
+    QFile guard(QDir(checkDbPath).filePath(QStringLiteral("sync.lock")));
+    if (!guard.open(QIODevice::ReadWrite) || flock(guard.handle(), LOCK_EX | LOCK_NB) != 0) {
+        qWarning() << "Cannot acquire exclusive access to" << checkDbPath;
+        return false;
+    }
+    QFile staleLock(QDir(checkDbPath).filePath(QStringLiteral("db.lck")));
+    if (staleLock.exists() && !staleLock.remove()) {
+        qWarning() << "Cannot clear the private pacman lock:" << staleLock.errorString();
+        return false;
+    }
+
     if (QFileInfo(link).symLinkTarget() != local) {
         if (QFileInfo(link).isSymLink() && !QFile::remove(link)) {
             return false;
         }
         if (!QFile::link(local, link)) {
+            qWarning() << "Cannot link" << link << "to the installed package database" << local;
             return false;
         }
     }
 
     QProcess process;
+    process.setChildProcessModifier([fd = guard.handle()] {
+        if (fcntl(fd, F_SETFD, 0) == -1) {
+            _exit(126);
+        }
+    });
     process.start(QStringLiteral("pacman"), {QStringLiteral("--dbpath"), checkDbPath, QStringLiteral("--logfile"), QStringLiteral("/dev/null"), QStringLiteral("-Sy")});
 
     if (!process.waitForStarted(5000)) {
@@ -303,7 +327,11 @@ bool SystemMonitor::syncPacmanDb() {
         } else {
             qWarning() << "pacman -Sy process error:" << process.errorString();
         }
-        process.kill();
+        process.terminate();
+        if (!process.waitForFinished(2000)) {
+            process.kill();
+            process.waitForFinished();
+        }
         return false;
     }
 
