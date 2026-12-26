@@ -94,7 +94,11 @@ endif()
 option(BUILD_TESTS "Build tests" OFF)
 if(BUILD_TESTS)
     enable_testing()
-    # Add test targets here
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(test_state tests/test_state.cpp ${COMMON_SOURCES})
+    target_link_libraries(test_state Qt6::Core Qt6::Test)
+    add_test(NAME test_state COMMAND test_state)
+    set_tests_properties(test_state PROPERTIES TIMEOUT 10)
 endif()
 
 # Installation
