@@ -361,9 +361,13 @@ void ViewAndUpgrade::upgrade() {
     QString command = QStringLiteral("sudo");
     QStringList args{QStringLiteral("pacman"), QStringLiteral("-Syu")};
     if (!aurPackages.isEmpty()) {
-        QString helper = readSetting(QStringLiteral("Settings/aur_helper")).toString();
+        const QString preferred = readSetting(QStringLiteral("Settings/aur_helper")).toString();
+        QString helper;
+        if (isAllowedAurHelper(preferred)) {
+            helper = QStandardPaths::findExecutable(preferred);
+        }
         if (helper.isEmpty()) {
-            helper = detectAurHelper();
+            helper = QStandardPaths::findExecutable(detectAurHelper());
         }
         if (helper.isEmpty()) {
             QMessageBox::warning(this, QStringLiteral("AUR Helper Not Found"),
