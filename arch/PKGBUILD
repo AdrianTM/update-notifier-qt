@@ -23,7 +23,7 @@
 # committed to the OBS package next to this file as well.
 
 pkgname=update-notifier-qt
-pkgver=26.07
+pkgver=26.11
 pkgrel=1
 pkgdesc="Qt-based update notifier tray for Arch Linux"
 arch=("x86_64")
@@ -41,9 +41,7 @@ _srcdir="${pkgname}-source"
 build() {
     cd "${srcdir}/${_srcdir}"
 
-    # -DAPP_VERSION is not optional: without it CMakeLists.txt scrapes pkgver
-    # and pkgrel out of the repository-root PKGBUILD, which tracks nothing and
-    # is stale, and falls back to "unknown" if that file ever goes away.
+    # Use this package's version even if the source archive has a different root recipe.
     cmake -G Ninja \
         -B build \
         -DCMAKE_BUILD_TYPE=Release \

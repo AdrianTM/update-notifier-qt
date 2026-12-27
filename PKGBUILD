@@ -1,5 +1,5 @@
 pkgname=update-notifier-qt
-pkgver=26.01.6
+pkgver=26.11
 pkgrel=1
 pkgdesc="Qt-based update notifier tray for Arch Linux"
 arch=("x86_64")
@@ -10,25 +10,19 @@ install=update-notifier-qt.install
 source=()
 sha256sums=()
 
+# makepkg may clean its src/ directory. Keep that separate from the project's sources.
+if [[ ${BUILDDIR:-} -ef ${startdir:-} ]]; then
+  BUILDDIR="$startdir/build/makepkg"
+fi
 
 build() {
-  mkdir -p build
-  cd build
-
-  # Only run CMake configuration if needed (incremental build optimization)
-  if [ ! -f build.ninja ] || [ ../CMakeLists.txt -nt build.ninja ]; then
-    echo "Configuring with CMake..."
-    cmake -G Ninja .. \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX=/usr \
-      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-      -DAPP_VERSION="${pkgver}-${pkgrel}"
-  else
-    echo "Build configuration is up to date, skipping CMake configuration."
-  fi
-
-  # Build with Ninja for faster incremental builds
-  ninja
+  # Reconfigure with the current recipe version even when reusing the build directory.
+  cmake -G Ninja -S "$startdir" -B "$srcdir/build" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DAPP_VERSION="${pkgver}-${pkgrel}"
+  cmake --build "$srcdir/build"
 }
 
 package() {

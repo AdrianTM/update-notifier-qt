@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 # Use APP_VERSION from command line if provided, otherwise read from PKGBUILD
 if(NOT APP_VERSION)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/PKGBUILD")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/PKGBUILD")
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/PKGBUILD" PKGBUILD_CONTENT)
         string(REGEX MATCH "pkgver=([^\n]+)" _ ${PKGBUILD_CONTENT})
         set(PKGBUILD_PKGVER ${CMAKE_MATCH_1})
